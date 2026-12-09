@@ -21,6 +21,8 @@
 - [x] `Query Insurance Fund Balance Snapshot`
 - [x] `ADL Risk`
 - [x] `Quarterly Contract Settlement Price`
+- [x] `Symbol Price Ticker V2`
+- [x] `Trading Schedule` (TradFi perpetuals)
 
 `Notional and Leverage Brackets` and the user's liquidation orders are signed endpoints,
 see [`crate::futures::account::FuturesAccount`].
@@ -31,7 +33,8 @@ use crate::futures::model::{
     AdlRisk, AggTrades, AssetIndex, Basis, BookTickers, DeliveryPrice, FundingInfo, FundingRate,
     IndexConstituents, IndexInfo, InsuranceBalance, KlineSummaries, KlineSummary,
     LiquidationOrders, LongShortRatio, MarkPrice, MarkPrices, OpenInterest, OpenInterestHist,
-    OrderBook, PriceStats, SymbolPrice, TakerLongShortRatio, Tickers, Trades,
+    OrderBook, PriceStats, SymbolPrice, SymbolPriceV2, TakerLongShortRatio, Tickers, Trades,
+    TradingSchedule,
 };
 use crate::client::Client;
 use crate::errors::Result;
@@ -709,5 +712,27 @@ impl FuturesMarket {
         let request = build_request(parameters);
         self.client
             .get(API::Futures(Futures::DeliveryPrice), Some(request))
+    }
+
+    /// Latest price of one symbol with its timestamp (`GET /fapi/v2/ticker/price`).
+    ///
+    /// Binance deprecated the v1 endpoint behind [`FuturesMarket::get_price`] in favour of
+    /// this one.
+    pub fn get_price_v2<S>(&self, symbol: S) -> Result<SymbolPriceV2>
+    where
+        S: Into<String>,
+    {
+        self.get_optional_symbol(Futures::TickerPriceV2, Some(symbol.into()))
+    }
+
+    /// Latest price of every symbol with its timestamp (`GET /fapi/v2/ticker/price`).
+    pub fn get_all_prices_v2(&self) -> Result<Vec<SymbolPriceV2>> {
+        self.client.get(API::Futures(Futures::TickerPriceV2), None)
+    }
+
+    /// Trading sessions of the TradFi perpetual markets (`GET /fapi/v1/tradingSchedule`).
+    pub fn get_trading_schedule(&self) -> Result<TradingSchedule> {
+        self.client
+            .get(API::Futures(Futures::TradingSchedule), None)
     }
 }

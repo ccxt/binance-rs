@@ -140,6 +140,14 @@ pub struct OrderListLeg {
     pub iceberg_qty: Option<f64>,
     pub strategy_id: Option<u64>,
     pub strategy_type: Option<u64>,
+    /// `PRIMARY_PEG` or `MARKET_PEG`, see the Pegged Orders FAQ
+    pub peg_price_type: Option<String>,
+    /// `PRICE_LEVEL`
+    pub peg_offset_type: Option<String>,
+    /// Price level to peg to (max 100)
+    pub peg_offset_value: Option<u32>,
+    /// Maximum quote asset notional the leg may consume; `BUY` side only
+    pub quote_notional_limit: Option<f64>,
 }
 
 impl OrderListLeg {
@@ -178,6 +186,18 @@ impl OrderListLeg {
         }
         if let Some(st) = self.strategy_type {
             params.insert(format!("{}StrategyType", prefix), st.to_string());
+        }
+        if let Some(t) = &self.peg_price_type {
+            params.insert(format!("{}PegPriceType", prefix), t.clone());
+        }
+        if let Some(t) = &self.peg_offset_type {
+            params.insert(format!("{}PegOffsetType", prefix), t.clone());
+        }
+        if let Some(v) = self.peg_offset_value {
+            params.insert(format!("{}PegOffsetValue", prefix), v.to_string());
+        }
+        if let Some(l) = self.quote_notional_limit {
+            params.insert(format!("{}QuoteNotionalLimit", prefix), l.to_string());
         }
     }
 }
@@ -224,6 +244,76 @@ pub struct OtocoOrderListRequest {
     pub list_client_order_id: Option<String>,
     pub new_order_resp_type: Option<String>,
     pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+/// `POST /api/v3/orderList/opo` request (one-pays-the-other): like an OTO, but the
+/// `pending` order is funded by the proceeds of the `working` order (`LIMIT` or
+/// `LIMIT_MAKER`), so `pending.quantity` must be left unset.
+#[derive(Debug, Clone)]
+pub struct OpoOrderListRequest {
+    pub symbol: String,
+    pub working: OrderListLeg,
+    pub pending: OrderListLeg,
+    pub list_client_order_id: Option<String>,
+    pub new_order_resp_type: Option<String>,
+    pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+/// `POST /api/v3/orderList/opoco` request: once the `working` order fills, its proceeds
+/// fund an OCO made of `pending_above` and `pending_below`. `pending_side` applies to both
+/// pending legs, whose quantities must be left unset.
+#[derive(Debug, Clone)]
+pub struct OpocoOrderListRequest {
+    pub symbol: String,
+    pub working: OrderListLeg,
+    pub pending_side: OrderSide,
+    pub pending_above: OrderListLeg,
+    pub pending_below: OrderListLeg,
+    pub list_client_order_id: Option<String>,
+    pub new_order_resp_type: Option<String>,
+    pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+/// `POST /api/v3/sor/order` request. Smart Order Routing only supports `LIMIT` and
+/// `MARKET` orders and does not accept `quoteOrderQty`.
+#[derive(Debug, Clone)]
+pub struct SorOrderRequest {
+    pub symbol: String,
+    pub side: OrderSide,
+    pub order_type: OrderType,
+    pub quantity: f64,
+    /// Required for `LIMIT` orders
+    pub price: Option<f64>,
+    /// Required for `LIMIT` orders
+    pub time_in_force: Option<TimeInForce>,
+    pub new_client_order_id: Option<String>,
+    pub iceberg_qty: Option<f64>,
+    pub strategy_id: Option<u64>,
+    pub strategy_type: Option<u64>,
+    /// `ACK`, `RESULT` or `FULL` (default)
+    pub new_order_resp_type: Option<String>,
+    pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+impl SorOrderRequest {
+    pub fn new<S: Into<String>>(
+        symbol: S, side: OrderSide, order_type: OrderType, quantity: f64,
+    ) -> Self {
+        SorOrderRequest {
+            symbol: symbol.into(),
+            side,
+            order_type,
+            quantity,
+            price: None,
+            time_in_force: None,
+            new_client_order_id: None,
+            iceberg_qty: None,
+            strategy_id: None,
+            strategy_type: None,
+            new_order_resp_type: None,
+            self_trade_prevention_mode: None,
+        }
+    }
 }
 
 /// `POST /api/v3/order/cancelReplace` request.
@@ -1313,6 +1403,96 @@ impl Account {
         let request = build_signed_request(p, self.recv_window)?;
         self.client
             .post_signed(API::Spot(Spot::OrderListOtoco), request)
+    }
+
+    /// Place an OPO (one-pays-the-other) order list (`POST /api/v3/orderList/opo`).
+    ///
+    /// Only available on symbols whose `opoAllowed` is true in the exchange information.
+    pub fn new_opo_order_list(&self, req: OpoOrderListRequest) -> Result<OrderList> {
+        let mut p: BTreeMap<String, String> = BTreeMap::new();
+        p.insert("symbol".into(), req.symbol);
+        req.working.insert_into("working", &mut p);
+        req.pending.insert_into("pending", &mut p);
+        Self::insert_list_common(
+            &mut p,
+            req.list_client_order_id,
+            req.new_order_resp_type,
+            req.self_trade_prevention_mode,
+        );
+        let request = build_signed_request(p, self.recv_window)?;
+        self.client
+            .post_signed(API::Spot(Spot::OrderListOpo), request)
+    }
+
+    /// Place an OPOCO (one-pays-one-cancels-the-other) order list
+    /// (`POST /api/v3/orderList/opoco`).
+    pub fn new_opoco_order_list(&self, req: OpocoOrderListRequest) -> Result<OrderList> {
+        let mut p: BTreeMap<String, String> = BTreeMap::new();
+        p.insert("symbol".into(), req.symbol);
+        req.working.insert_into("working", &mut p);
+        p.insert("pendingSide".into(), req.pending_side.to_string());
+        req.pending_above.insert_into("pendingAbove", &mut p);
+        req.pending_below.insert_into("pendingBelow", &mut p);
+        Self::insert_list_common(
+            &mut p,
+            req.list_client_order_id,
+            req.new_order_resp_type,
+            req.self_trade_prevention_mode,
+        );
+        let request = build_signed_request(p, self.recv_window)?;
+        self.client
+            .post_signed(API::Spot(Spot::OrderListOpoco), request)
+    }
+
+    /// Place an order using Smart Order Routing (`POST /api/v3/sor/order`).
+    ///
+    /// Only available on symbols listed in the `sors` section of the exchange information.
+    pub fn sor_order(&self, req: SorOrderRequest) -> Result<Transaction> {
+        let request = build_signed_request(Self::build_sor_order(req), self.recv_window)?;
+        self.client.post_signed(API::Spot(Spot::SorOrder), request)
+    }
+
+    /// Validate a Smart Order Routing order without sending it to the matching engine
+    /// (`POST /api/v3/sor/order/test`).
+    pub fn test_sor_order(&self, req: SorOrderRequest) -> Result<()> {
+        let request = build_signed_request(Self::build_sor_order(req), self.recv_window)?;
+        self.client
+            .post_signed::<Empty>(API::Spot(Spot::SorOrderTest), request)
+            .map(|_| ())
+    }
+
+    fn build_sor_order(req: SorOrderRequest) -> BTreeMap<String, String> {
+        let mut p: BTreeMap<String, String> = BTreeMap::new();
+        p.insert("symbol".into(), req.symbol);
+        p.insert("side".into(), req.side.to_string());
+        p.insert("type".into(), req.order_type.to_string());
+        p.insert("quantity".into(), req.quantity.to_string());
+        if let Some(price) = req.price {
+            p.insert("price".into(), price.to_string());
+        }
+        if let Some(tif) = req.time_in_force {
+            p.insert("timeInForce".into(), tif.to_string());
+        }
+        p.insert(
+            "newClientOrderId".into(),
+            req.new_client_order_id.unwrap_or_else(uuid_spot),
+        );
+        if let Some(iq) = req.iceberg_qty {
+            p.insert("icebergQty".into(), iq.to_string());
+        }
+        if let Some(id) = req.strategy_id {
+            p.insert("strategyId".into(), id.to_string());
+        }
+        if let Some(st) = req.strategy_type {
+            p.insert("strategyType".into(), st.to_string());
+        }
+        if let Some(rt) = req.new_order_resp_type {
+            p.insert("newOrderRespType".into(), rt);
+        }
+        if let Some(stp) = req.self_trade_prevention_mode {
+            p.insert("selfTradePreventionMode".into(), stp.to_string());
+        }
+        p
     }
 
     fn insert_list_common(

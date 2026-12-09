@@ -27,9 +27,13 @@ pub enum Spot {
     Ping,
     Time,
     ExchangeInfo,
+    /// Execution rules of symbols (`GET /api/v3/executionRules`)
+    ExecutionRules,
     Depth,
     Trades,
     HistoricalTrades,
+    /// Block trades (`GET /api/v3/historicalBlockTrades`)
+    HistoricalBlockTrades,
     AggTrades,
     Klines,
     UiKlines,
@@ -40,6 +44,10 @@ pub enum Spot {
     Ticker,
     Price,
     BookTicker,
+    /// Reference price of a symbol (`GET /api/v3/referencePrice`)
+    ReferencePrice,
+    /// How the reference price is calculated (`GET /api/v3/referencePrice/calculation`)
+    ReferencePriceCalculation,
     Order,
     OrderTest,
     OrderCancelReplace,
@@ -105,6 +113,8 @@ pub enum Futures {
     AllOrders,
     UserTrades,
     Order,
+    /// Validate an order without sending it to the matching engine (`POST /fapi/v1/order/test`)
+    OrderTest,
     OpenOrder,
     BatchOrders,
     CountdownCancelAll,
@@ -156,6 +166,20 @@ pub enum Futures {
     Income,
     IncomeAsyn,
     IncomeAsynId,
+    /// Download id of the order history (`GET /fapi/v1/order/asyn`)
+    OrderAsyn,
+    OrderAsynId,
+    /// Download id of the trade history (`GET /fapi/v1/trade/asyn`)
+    TradeAsyn,
+    TradeAsynId,
+    ConvertExchangeInfo,
+    ConvertGetQuote,
+    ConvertAcceptQuote,
+    ConvertOrderStatus,
+    /// Classic Portfolio Margin account information (`GET /fapi/v1/pmAccountInfo`)
+    PmAccountInfo,
+    /// Sign the TradFi-Perps agreement (`POST /fapi/v1/stock/contract`)
+    StockContract,
 }
 
 impl From<API> for String {
@@ -165,7 +189,11 @@ impl From<API> for String {
                 Spot::Ping => "/api/v3/ping",
                 Spot::Time => "/api/v3/time",
                 Spot::ExchangeInfo => "/api/v3/exchangeInfo",
+                Spot::ExecutionRules => "/api/v3/executionRules",
                 Spot::Depth => "/api/v3/depth",
+                Spot::HistoricalBlockTrades => "/api/v3/historicalBlockTrades",
+                Spot::ReferencePrice => "/api/v3/referencePrice",
+                Spot::ReferencePriceCalculation => "/api/v3/referencePrice/calculation",
                 Spot::Trades => "/api/v3/trades",
                 Spot::HistoricalTrades => "/api/v3/historicalTrades",
                 Spot::AggTrades => "/api/v3/aggTrades",
@@ -285,6 +313,17 @@ impl From<API> for String {
                 Futures::Income => "/fapi/v1/income",
                 Futures::IncomeAsyn => "/fapi/v1/income/asyn",
                 Futures::IncomeAsynId => "/fapi/v1/income/asyn/id",
+                Futures::OrderTest => "/fapi/v1/order/test",
+                Futures::OrderAsyn => "/fapi/v1/order/asyn",
+                Futures::OrderAsynId => "/fapi/v1/order/asyn/id",
+                Futures::TradeAsyn => "/fapi/v1/trade/asyn",
+                Futures::TradeAsynId => "/fapi/v1/trade/asyn/id",
+                Futures::ConvertExchangeInfo => "/fapi/v1/convert/exchangeInfo",
+                Futures::ConvertGetQuote => "/fapi/v1/convert/getQuote",
+                Futures::ConvertAcceptQuote => "/fapi/v1/convert/acceptQuote",
+                Futures::ConvertOrderStatus => "/fapi/v1/convert/orderStatus",
+                Futures::PmAccountInfo => "/fapi/v1/pmAccountInfo",
+                Futures::StockContract => "/fapi/v1/stock/contract",
             },
         })
     }

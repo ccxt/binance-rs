@@ -13,10 +13,12 @@ use crate::futures::model::{Order, TradeHistory};
 
 use super::model::{
     AccountBalance, AccountConfig, AccountInformation, AccountInformationV3, AdlQuantile,
-    AlgoOrder, ApiTradingStatus, BatchCancelResponse, BatchOrderResponse, CanceledAlgoOrder,
-    CanceledOrder, ChangeLeverageResponse, CodeMsg, CommissionRate, CountdownCancelAll, FeeBurn,
-    ForceOrder, LeverageBracket, ModifiedOrder, MultiAssetsMargin, OrderAmendment, OrderRateLimit,
-    PositionMarginChange, PositionMode, PositionRisk, PositionRiskV3, SymbolConfig, Transaction,
+    AlgoOrder, ApiTradingStatus, BatchCancelResponse, BatchModifyResponse, BatchOrderResponse,
+    CanceledAlgoOrder, CanceledOrder, ChangeLeverageResponse, CodeMsg, CommissionRate,
+    ConvertAccepted, ConvertOrderStatus, ConvertPair, ConvertQuote, CountdownCancelAll, DownloadId,
+    DownloadLink, FeeBurn, ForceOrder, LeverageBracket, ModifiedOrder, MultiAssetsMargin,
+    OrderAmendment, OrderRateLimit, PmAccountInfo, PositionMarginChange, PositionMode,
+    PositionRisk, PositionRiskV3, SymbolConfig, Transaction,
 };
 
 #[derive(Clone)]
@@ -622,8 +624,64 @@ impl FuturesAccount {
             .post_signed(API::Futures(Futures::BatchOrders), request)
     }
 
+    /// Validate a `LIMIT` or `MARKET` order without sending it to the matching engine
+    /// (`POST /fapi/v1/order/test`).
+    ///
+    /// The order payload Binance echoes back carries no information (every field is
+    /// empty), so only success or the validation error is returned.
+    pub fn test_order(&self, order_request: CustomOrderRequest) -> Result<()> {
+        if order_request.order_type.is_conditional() {
+            bail!(format!(
+                "{} orders are conditional and cannot be validated with test_order",
+                order_request.order_type
+            ));
+        }
+        let order = Self::build_order(order_request, None);
+        let request = build_signed_request(order, self.recv_window)?;
+        self.client
+            .post_signed::<serde_json::Value>(API::Futures(Futures::OrderTest), request)
+            .map(|_| ())
+    }
+
+    /// Modify up to 5 open `LIMIT` orders in one request (`PUT /fapi/v1/batchOrders`).
+    ///
+    /// Results come back in the same order as the requests; each entry is either the
+    /// modified order or the error for that order.
+    pub fn modify_batch_orders(
+        &self, requests: Vec<ModifyOrderRequest>,
+    ) -> Result<Vec<BatchModifyResponse>> {
+        if requests.is_empty() || requests.len() > 5 {
+            bail!("batchOrders accepts between 1 and 5 orders");
+        }
+        let batch: Vec<serde_json::Value> = requests
+            .into_iter()
+            .map(|req| {
+                serde_json::Value::Object(
+                    Self::build_modify_order(req)
+                        .into_iter()
+                        .map(|(k, v)| (k, serde_json::Value::String(v)))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            "batchOrders".into(),
+            serde_json::Value::Array(batch).to_string(),
+        );
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .put_signed(API::Futures(Futures::BatchOrders), request)
+    }
+
     /// Modify the price and/or quantity of an open `LIMIT` order (`PUT /fapi/v1/order`).
     pub fn modify_order(&self, req: ModifyOrderRequest) -> Result<ModifiedOrder> {
+        let request = build_signed_request(Self::build_modify_order(req), self.recv_window)?;
+        self.client
+            .put_signed(API::Futures(Futures::Order), request)
+    }
+
+    fn build_modify_order(req: ModifyOrderRequest) -> BTreeMap<String, String> {
         let mut parameters = BTreeMap::new();
         parameters.insert("symbol".into(), req.symbol);
         parameters.insert("side".into(), req.side.to_string());
@@ -646,9 +704,7 @@ impl FuturesAccount {
         if let Some(ro) = req.reduce_only {
             parameters.insert("reduceOnly".into(), ro.to_string());
         }
-        let request = build_signed_request(parameters, self.recv_window)?;
-        self.client
-            .put_signed(API::Futures(Futures::Order), request)
+        parameters
     }
 
     /// Modification history of an order (`GET /fapi/v1/orderAmendment`).
@@ -1405,5 +1461,176 @@ impl FuturesAccount {
         let request = build_signed_request(parameters, self.recv_window)?;
         self.client
             .get_signed(API::Futures(Futures::Income), Some(request))
+    }
+
+    fn get_download_id(
+        &self, endpoint: Futures, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("startTime".into(), start_time.to_string());
+        parameters.insert("endTime".into(), end_time.to_string());
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(endpoint), Some(request))
+    }
+
+    fn get_download_link(&self, endpoint: Futures, download_id: String) -> Result<DownloadLink> {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("downloadId".into(), download_id);
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(endpoint), Some(request))
+    }
+
+    /// Request a download of the order history between two timestamps in milliseconds, at
+    /// most one year apart (`GET /fapi/v1/order/asyn`). Limited to 10 requests per month.
+    pub fn get_order_history_download_id(
+        &self, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        self.get_download_id(Futures::OrderAsyn, start_time, end_time)
+    }
+
+    /// Download link of an order history request (`GET /fapi/v1/order/asyn/id`).
+    pub fn get_order_history_download_link<S>(&self, download_id: S) -> Result<DownloadLink>
+    where
+        S: Into<String>,
+    {
+        self.get_download_link(Futures::OrderAsynId, download_id.into())
+    }
+
+    /// Request a download of the trade history (`GET /fapi/v1/trade/asyn`). Limited to 5
+    /// requests per month.
+    pub fn get_trade_history_download_id(
+        &self, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        self.get_download_id(Futures::TradeAsyn, start_time, end_time)
+    }
+
+    /// Download link of a trade history request (`GET /fapi/v1/trade/asyn/id`).
+    pub fn get_trade_history_download_link<S>(&self, download_id: S) -> Result<DownloadLink>
+    where
+        S: Into<String>,
+    {
+        self.get_download_link(Futures::TradeAsynId, download_id.into())
+    }
+
+    /// Request a download of the transaction (income) history (`GET /fapi/v1/income/asyn`).
+    /// Limited to 5 requests per month.
+    pub fn get_income_history_download_id(
+        &self, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        self.get_download_id(Futures::IncomeAsyn, start_time, end_time)
+    }
+
+    /// Download link of a transaction history request (`GET /fapi/v1/income/asyn/id`).
+    pub fn get_income_history_download_link<S>(&self, download_id: S) -> Result<DownloadLink>
+    where
+        S: Into<String>,
+    {
+        self.get_download_link(Futures::IncomeAsynId, download_id.into())
+    }
+
+    /// Pairs that can be converted in the futures wallet (`GET /fapi/v1/convert/exchangeInfo`).
+    /// At least one of `from_asset` and `to_asset` should be given.
+    pub fn get_convert_pairs<F, T>(&self, from_asset: F, to_asset: T) -> Result<Vec<ConvertPair>>
+    where
+        F: Into<Option<String>>,
+        T: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(asset) = from_asset.into() {
+            parameters.insert("fromAsset".into(), asset);
+        }
+        if let Some(asset) = to_asset.into() {
+            parameters.insert("toAsset".into(), asset);
+        }
+        let request = crate::util::build_request(parameters);
+        self.client
+            .get(API::Futures(Futures::ConvertExchangeInfo), Some(request))
+    }
+
+    /// Request a convert quote (`POST /fapi/v1/convert/getQuote`).
+    ///
+    /// Exactly one of `from_amount` and `to_amount` must be given. `valid_time` is `10s`
+    /// (default), `30s`, `1m` or `2m`.
+    pub fn get_convert_quote<F, T, A1, A2, V>(
+        &self, from_asset: F, to_asset: T, from_amount: A1, to_amount: A2, valid_time: V,
+    ) -> Result<ConvertQuote>
+    where
+        F: Into<String>,
+        T: Into<String>,
+        A1: Into<Option<f64>>,
+        A2: Into<Option<f64>>,
+        V: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("fromAsset".into(), from_asset.into());
+        parameters.insert("toAsset".into(), to_asset.into());
+        if let Some(amount) = from_amount.into() {
+            parameters.insert("fromAmount".into(), amount.to_string());
+        }
+        if let Some(amount) = to_amount.into() {
+            parameters.insert("toAmount".into(), amount.to_string());
+        }
+        if let Some(valid_time) = valid_time.into() {
+            parameters.insert("validTime".into(), valid_time);
+        }
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .post_signed(API::Futures(Futures::ConvertGetQuote), request)
+    }
+
+    /// Accept a convert quote (`POST /fapi/v1/convert/acceptQuote`). This executes the
+    /// conversion.
+    pub fn accept_convert_quote<S>(&self, quote_id: S) -> Result<ConvertAccepted>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("quoteId".into(), quote_id.into());
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .post_signed(API::Futures(Futures::ConvertAcceptQuote), request)
+    }
+
+    /// Status of a convert order (`GET /fapi/v1/convert/orderStatus`), by `order_id` or by
+    /// `quote_id`.
+    pub fn get_convert_order_status<O, Q>(
+        &self, order_id: O, quote_id: Q,
+    ) -> Result<ConvertOrderStatus>
+    where
+        O: Into<Option<String>>,
+        Q: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(id) = order_id.into() {
+            parameters.insert("orderId".into(), id);
+        }
+        if let Some(id) = quote_id.into() {
+            parameters.insert("quoteId".into(), id);
+        }
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(Futures::ConvertOrderStatus), Some(request))
+    }
+
+    /// Classic Portfolio Margin account information (`GET /fapi/v1/pmAccountInfo`).
+    pub fn get_pm_account_info<S>(&self, asset: S) -> Result<PmAccountInfo>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("asset".into(), asset.into());
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(Futures::PmAccountInfo), Some(request))
+    }
+
+    /// Sign the TradFi-Perps agreement (`POST /fapi/v1/stock/contract`), required once
+    /// before trading TradFi perpetual contracts.
+    pub fn sign_tradfi_perps_agreement(&self) -> Result<CodeMsg> {
+        let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
+        self.client
+            .post_signed(API::Futures(Futures::StockContract), request)
     }
 }

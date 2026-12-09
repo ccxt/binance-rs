@@ -1,9 +1,9 @@
 use crate::errors::Result;
 use crate::config::Config;
 use crate::model::{
-    AccountUpdateEvent, AggrTradesEvent, BalanceUpdateEvent, BookTickerEvent, DayTickerEvent,
-    WindowTickerEvent, DepthOrderBookEvent, ExternalLockUpdateEvent, GenericEvent, KlineEvent,
-    ListStatusEvent, OrderBook, OrderTradeEvent, OutboundAccountPositionEvent,
+    AccountUpdateEvent, AggrTradesEvent, BalanceUpdateEvent, BlockTradeEvent, BookTickerEvent,
+    DayTickerEvent, WindowTickerEvent, DepthOrderBookEvent, ExternalLockUpdateEvent, GenericEvent,
+    KlineEvent, ListStatusEvent, OrderBook, OrderTradeEvent, OutboundAccountPositionEvent,
     SpotBalanceUpdateEvent, TradeEvent,
 };
 use crate::util::{get_timestamp_now, sign_hmac};
@@ -57,10 +57,12 @@ pub enum WebsocketEvent {
     EventStreamTerminated(GenericEvent),
     /// `listenKeyExpired`: legacy listen key based stream expired
     ListenKeyExpired(GenericEvent),
-    /// `serverShutdown`: the server will close this connection in about 10 minutes
+    /// `serverShutdown`: the server is about to shut down (at `shutdown_time`); reconnect
     ServerShutdown(GenericEvent),
     AggrTrades(AggrTradesEvent),
     Trade(TradeEvent),
+    /// `<symbol>@blockTrade`
+    BlockTrade(BlockTradeEvent),
     OrderBook(OrderBook),
     DayTicker(DayTickerEvent),
     DayTickerAll(Vec<DayTickerEvent>),
@@ -71,6 +73,49 @@ pub enum WebsocketEvent {
     BookTicker(BookTickerEvent),
 }
 
+/// Event filter of a user data stream subscription.
+///
+/// Values of one key are ORed, keys are ANDed; a key that does not apply to an event type
+/// lets the event through. Leave a list empty to not filter on that key.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserDataStreamFilter {
+    /// `e`: `executionReport`, `balanceUpdate`, `outboundAccountPosition`, `listStatus`,
+    /// `externalLockUpdate`
+    pub event_types: Vec<String>,
+    /// `s`: symbols, e.g. `BTCUSDT`
+    pub symbols: Vec<String>,
+    /// `a`: assets, e.g. `BTC`
+    pub assets: Vec<String>,
+    /// `x`: execution types of `executionReport` events: `NEW`, `TRADE`, `CANCELED`,
+    /// `REPLACED`, `REJECTED`, `EXPIRED`, `TRADE_PREVENTION`
+    pub execution_types: Vec<String>,
+}
+
+impl UserDataStreamFilter {
+    pub fn is_empty(&self) -> bool {
+        self.event_types.is_empty() &&
+            self.symbols.is_empty() &&
+            self.assets.is_empty() &&
+            self.execution_types.is_empty()
+    }
+
+    /// The `filter` object: only non-empty keys, sorted, as Binance requires for signing.
+    fn to_json(&self) -> serde_json::Value {
+        let mut filter = serde_json::Map::new();
+        for (key, values) in [
+            ("a", &self.assets),
+            ("e", &self.event_types),
+            ("s", &self.symbols),
+            ("x", &self.execution_types),
+        ] {
+            if !values.is_empty() {
+                filter.insert(key.into(), serde_json::Value::from(values.clone()));
+            }
+        }
+        serde_json::Value::Object(filter)
+    }
+}
+
 /// Build the `userDataStream.subscribe.signature` request of the Spot WebSocket API.
 ///
 /// The signature payload is the alphabetically sorted `key=value&...` string of all
@@ -78,8 +123,28 @@ pub enum WebsocketEvent {
 pub fn user_data_stream_subscribe_request(
     api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str,
 ) -> String {
+    user_data_stream_subscribe_request_with_filter(
+        api_key,
+        secret_key,
+        recv_window,
+        timestamp,
+        id,
+        &UserDataStreamFilter::default(),
+    )
+}
+
+/// Same as [`user_data_stream_subscribe_request`] with an event `filter`. The filter is
+/// part of the signed payload as compact JSON with sorted keys; an empty filter is omitted.
+pub fn user_data_stream_subscribe_request_with_filter(
+    api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str,
+    filter: &UserDataStreamFilter,
+) -> String {
+    let filter_json = (!filter.is_empty()).then(|| filter.to_json());
     let mut params: BTreeMap<String, String> = BTreeMap::new();
     params.insert("apiKey".into(), api_key.to_string());
+    if let Some(filter_json) = &filter_json {
+        params.insert("filter".into(), filter_json.to_string());
+    }
     if recv_window > 0 {
         params.insert("recvWindow".into(), recv_window.to_string());
     }
@@ -100,6 +165,9 @@ pub fn user_data_stream_subscribe_request(
         json_params.insert("recvWindow".into(), serde_json::Value::from(recv_window));
     }
     json_params.insert("timestamp".into(), serde_json::Value::from(timestamp));
+    if let Some(filter_json) = filter_json {
+        json_params.insert("filter".into(), filter_json);
+    }
     json_params.insert("signature".into(), serde_json::Value::String(signature));
 
     serde_json::json!({
@@ -169,15 +237,29 @@ impl<'a> WebSockets<'a> {
     pub fn connect_user_data_stream(
         &mut self, api_key: &str, secret_key: &str, config: &Config,
     ) -> Result<()> {
+        self.connect_user_data_stream_with_filter(
+            api_key,
+            secret_key,
+            config,
+            &UserDataStreamFilter::default(),
+        )
+    }
+
+    /// Same as [`WebSockets::connect_user_data_stream`], only delivering the events that
+    /// pass `filter`.
+    pub fn connect_user_data_stream_with_filter(
+        &mut self, api_key: &str, secret_key: &str, config: &Config, filter: &UserDataStreamFilter,
+    ) -> Result<()> {
         self.connect_wss(&config.ws_api_endpoint)?;
         let timestamp = get_timestamp_now()?;
         let id = uuid::Uuid::new_v4().to_string();
-        let request = user_data_stream_subscribe_request(
+        let request = user_data_stream_subscribe_request_with_filter(
             api_key,
             secret_key,
             config.recv_window,
             timestamp,
             &id,
+            filter,
         );
         if let Some(ref mut socket) = self.socket {
             socket.0.write_message(Message::Text(request))?;
@@ -262,6 +344,10 @@ impl<'a> WebSockets<'a> {
                     serde_json::from_value(value.clone())?,
                 )),
                 "serverShutdown" => Some(WebsocketEvent::ServerShutdown(serde_json::from_value(
+                    value.clone(),
+                )?)),
+                // Same shape as a trade event, so it has to be told apart by name.
+                "blockTrade" => Some(WebsocketEvent::BlockTrade(serde_json::from_value(
                     value.clone(),
                 )?)),
                 _ => None,

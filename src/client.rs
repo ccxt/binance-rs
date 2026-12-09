@@ -47,8 +47,7 @@ impl Client {
             println!("Request URL: {}", url);
             println!("Request Headers: {:?}", headers);
         }
-        let client = &self.inner_client;
-        let response = client.get(url.as_str()).headers(headers).send()?;
+        let response = self.send_get(&url, Some(headers))?;
 
         self.handler(response)
     }
@@ -98,17 +97,16 @@ impl Client {
 
     pub fn get<T: DeserializeOwned>(&self, endpoint: API, request: Option<String>) -> Result<T> {
         let mut url: String = format!("{}{}", self.host, String::from(endpoint));
-        if let Some(request) = request {
-            if !request.is_empty() {
-                url.push_str(format!("?{}", request).as_str());
-            }
+        if let Some(request) = request &&
+            !request.is_empty()
+        {
+            url.push_str(format!("?{}", request).as_str());
         }
 
-        let client = &self.inner_client;
         if self.verbose {
             println!("Request URL: {}", url);
         }
-        let response = client.get(url.as_str()).send()?;
+        let response = self.send_get(&url, None)?;
 
         self.handler(response)
     }
@@ -121,10 +119,10 @@ impl Client {
         &self, endpoint: API, request: Option<String>,
     ) -> Result<T> {
         let mut url: String = format!("{}{}", self.host, String::from(endpoint));
-        if let Some(request) = request {
-            if !request.is_empty() {
-                url.push_str(format!("?{}", request).as_str());
-            }
+        if let Some(request) = request &&
+            !request.is_empty()
+        {
+            url.push_str(format!("?{}", request).as_str());
         }
 
         let headers = self.build_headers(false)?;
@@ -132,8 +130,7 @@ impl Client {
             println!("Request URL: {}", url);
             println!("Request Headers: {:?}", headers);
         }
-        let client = &self.inner_client;
-        let response = client.get(url.as_str()).headers(headers).send()?;
+        let response = self.send_get(&url, Some(headers))?;
 
         self.handler(response)
     }
@@ -183,6 +180,25 @@ impl Client {
             .send()?;
 
         self.handler(response)
+    }
+
+    /// Send a GET, retrying once when the connection fails before a response arrives.
+    ///
+    /// Binance closes idle keep-alive connections; reusing one that was just closed fails
+    /// with an incomplete message. GETs are idempotent, so they are simply sent again on a
+    /// fresh connection. Requests that place or change orders are never retried.
+    fn send_get(&self, url: &str, headers: Option<HeaderMap>) -> Result<Response> {
+        let send = || {
+            let mut request = self.inner_client.get(url);
+            if let Some(headers) = &headers {
+                request = request.headers(headers.clone());
+            }
+            request.send()
+        };
+        match send() {
+            Err(e) if (e.is_request() || e.is_connect()) && !e.is_timeout() => Ok(send()?),
+            other => Ok(other?),
+        }
     }
 
     // Request must be signed

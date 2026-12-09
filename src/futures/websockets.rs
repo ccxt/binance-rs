@@ -7,7 +7,9 @@ use crate::model::{
 };
 use crate::futures::model;
 use crate::futures::model::{
-    AccountConfigUpdateEvent, AlgoUpdateEvent, MarginCallEvent, TradeLiteEvent,
+    AccountConfigUpdateEvent, AlgoUpdateEvent, AssetIndexEvent, CompositeIndexEvent,
+    ConditionalOrderTriggerRejectEvent, ContractInfoEvent, GridUpdateEvent, MarginCallEvent,
+    StrategyUpdateEvent, TradeLiteEvent, TradingSessionEvent,
 };
 use error_chain::bail;
 use url::Url;
@@ -52,9 +54,13 @@ impl FuturesStreamRoute {
     /// Pick the route a stream name belongs to.
     pub fn for_stream(stream: &str) -> FuturesStreamRoute {
         let name = stream.split('@').nth(1).unwrap_or("");
-        if stream == "!bookTicker" || name.starts_with("bookTicker") || name.starts_with("depth") {
+        if stream == "!bookTicker" ||
+            name.starts_with("bookTicker") ||
+            name.starts_with("depth") ||
+            name.starts_with("rpiDepth")
+        {
             FuturesStreamRoute::Public
-        } else if stream.contains('@') || stream.starts_with('!') {
+        } else if stream.contains('@') || stream.starts_with('!') || stream == "tradingSession" {
             FuturesStreamRoute::Market
         } else {
             // A bare listen key
@@ -122,6 +128,22 @@ pub enum FuturesWebsocketEvent {
     MarginCall(MarginCallEvent),
     /// `ACCOUNT_CONFIG_UPDATE`: leverage or multi-assets mode change
     AccountConfigUpdate(AccountConfigUpdateEvent),
+    /// `CONDITIONAL_ORDER_TRIGGER_REJECT`: a triggered conditional order was rejected
+    ConditionalOrderTriggerReject(ConditionalOrderTriggerRejectEvent),
+    /// `STRATEGY_UPDATE`: a strategy was created, cancelled or expired
+    StrategyUpdate(StrategyUpdateEvent),
+    /// `GRID_UPDATE`: a sub order of a grid strategy was filled
+    GridUpdate(GridUpdateEvent),
+    /// `<symbol>@compositeIndex`
+    CompositeIndex(CompositeIndexEvent),
+    /// `!contractInfo`
+    ContractInfo(ContractInfoEvent),
+    /// `<assetSymbol>@assetIndex`
+    AssetIndex(AssetIndexEvent),
+    /// `!assetIndex@arr`
+    AssetIndexAll(Vec<AssetIndexEvent>),
+    /// `tradingSession`: session change of a TradFi market
+    TradingSession(TradingSessionEvent),
     AggrTrades(AggrTradesEvent),
     Trade(TradeEvent),
     OrderBook(OrderBook),
@@ -274,6 +296,19 @@ impl<'a> FuturesWebSockets<'a> {
             return Ok(());
         }
 
+        // `!assetIndex@arr`: its elements are told apart from the other array streams by name.
+        if value
+            .get(0)
+            .and_then(|first| first.get("e"))
+            .and_then(|e| e.as_str()) ==
+            Some("assetIndexUpdate")
+        {
+            (self.handler)(FuturesWebsocketEvent::AssetIndexAll(
+                serde_json::from_value(value)?,
+            ))?;
+            return Ok(());
+        }
+
         // User data events sharing a shape are dispatched by name first.
         if let Some(event_type) = value.get("e").and_then(|e| e.as_str()) {
             let action = match event_type {
@@ -306,6 +341,30 @@ impl<'a> FuturesWebSockets<'a> {
                 "indexPriceUpdate" => Some(FuturesWebsocketEvent::IndexPrice(
                     serde_json::from_value(value.clone())?,
                 )),
+                "CONDITIONAL_ORDER_TRIGGER_REJECT" => {
+                    Some(FuturesWebsocketEvent::ConditionalOrderTriggerReject(
+                        serde_json::from_value(value.clone())?,
+                    ))
+                }
+                "STRATEGY_UPDATE" => Some(FuturesWebsocketEvent::StrategyUpdate(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "GRID_UPDATE" => Some(FuturesWebsocketEvent::GridUpdate(serde_json::from_value(
+                    value.clone(),
+                )?)),
+                "compositeIndex" => Some(FuturesWebsocketEvent::CompositeIndex(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "contractInfo" => Some(FuturesWebsocketEvent::ContractInfo(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "assetIndexUpdate" => Some(FuturesWebsocketEvent::AssetIndex(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "EquityUpdate" | "CommodityUpdate" | "FXUpdate" | "HK_EquityUpdate" |
+                "KR_EquityUpdate" | "CN_EquityUpdate" | "TW_EquityUpdate" => Some(
+                    FuturesWebsocketEvent::TradingSession(serde_json::from_value(value.clone())?),
+                ),
                 _ => None,
             };
             if let Some(action) = action {

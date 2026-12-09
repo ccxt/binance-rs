@@ -2,10 +2,13 @@
 
 Unofficial Rust Library for the [Binance Spot API](https://developers.binance.com/docs/binance-spot-api-docs) and the [Binance USDⓈ-M Futures API](https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info).
 
-Endpoints and models track the official changelogs as of October 2026, including:
+Endpoints and models track the official changelogs as of December 2026, including:
 
-- Spot: order lists (OCO/OTO/OTOCO), cancel-replace, amend-keep-priority, commission rates, `myFilters`, order rate limits, trading-day and rolling-window tickers, `uiKlines`, and the WebSocket API user data stream that replaced the retired `listenKey` endpoints.
-- Futures: conditional orders through the Algo service (`/fapi/v1/algoOrder`), batch place/cancel, modify order, V3 account/balance/position endpoints, symbol and account config, leverage brackets, commission rate, funding rate history, long/short ratios, basis, insurance fund, routed `/public`, `/market` and `/private` websocket streams, and the `ALGO_UPDATE` / `TRADE_LITE` events.
+- Spot: order lists (OCO/OTO/OTOCO/OPO/OPOCO), Smart Order Routing orders, execution rules, reference prices, block trades, `quoteNotionalLimit`, user data stream filters, cancel-replace, amend-keep-priority, commission rates, `myFilters`, order rate limits, trading-day and rolling-window tickers, `uiKlines`, and the WebSocket API user data stream that replaced the retired `listenKey` endpoints.
+- Futures: conditional orders through the Algo service (`/fapi/v1/algoOrder`), batch place/cancel, modify order, V3 account/balance/position endpoints, symbol and account config, leverage brackets, commission rate, funding rate history, long/short ratios, basis, insurance fund, routed `/public`, `/market` and `/private` websocket streams, the `ALGO_UPDATE` / `TRADE_LITE` events, TradFi perpetuals (stocks, commodities, FX) with their trading schedule, batch modify, test orders, convert, history downloads, and the contract info, asset index, composite index and trading session streams.
+- [Demo Trading](#demo-trading) for both, through `Config::demo()`.
+
+Working with an AI coding assistant? See [llm.txt](./llm.txt) (short) and [llm-full.txt](./llm-full.txt) (complete reference).
 
 [![Crates.io](https://img.shields.io/crates/v/binance.svg)](https://crates.io/crates/binance)
 [![Build Status](https://travis-ci.org/wisespace-io/binance-rs.png?branch=master)](https://travis-ci.org/wisespace-io/binance-rs)
@@ -39,6 +42,10 @@ rustup install stable
 - [ACCOUNT DATA](#account-data)
 - [ERROR HANDLING](#error-handling)
 - [TESTNET AND API CLUSTERS](#testnet-and-api-clusters)
+- [DEMO TRADING](#demo-trading)
+- [ORDER LISTS AND SMART ORDER ROUTING](#order-lists-and-smart-order-routing)
+- [FUTURES](#futures)
+- [TRADFI PERPETUALS](#tradfi-perpetuals)
 - [USER STREAM CONFIGURATION](#user-stream-configuration)
 - [WEBSOCKETS](#websockets)
   - [USER STREAM](#user-stream)
@@ -251,6 +258,178 @@ let general: General = if use_testnet {
 };
 ```
 
+### DEMO TRADING
+
+[Demo Trading](https://demo.binance.com) runs on real market prices with simulated funds and
+has its own API keys. `Config::demo()` points every client at it
+(`demo-api.binance.com`, `demo-fapi.binance.com` and the matching websocket hosts):
+
+```rust
+use binance::api::*;
+use binance::config::Config;
+use binance::account::Account;
+use binance::futures::account::FuturesAccount;
+
+let config = Config::demo();
+let spot: Account = Binance::new_with_config(api_key.clone(), secret_key.clone(), &config);
+let futures: FuturesAccount = Binance::new_with_config(api_key, secret_key, &config);
+```
+
+[examples/binance_demo_trading.rs](./examples/binance_demo_trading.rs) places, modifies and
+cancels real orders on the demo exchange across spot, futures and TradFi contracts:
+
+```sh
+BINANCE_APIKEY=... BINANCE_SECRET=... cargo run --example binance_demo_trading
+```
+
+### ORDER LISTS AND SMART ORDER ROUTING
+
+```rust
+use binance::account::*;
+
+// OPO (one-pays-the-other): the sell is funded by what the buy receives, so the pending
+// leg has no quantity. OTO, OTOCO and OPOCO work the same way with their own request type.
+let list = account.new_opo_order_list(OpoOrderListRequest {
+    symbol: "BTCUSDT".into(),
+    working: OrderListLeg {
+        order_type: Some(OrderType::Limit),
+        side: Some(OrderSide::Buy),
+        price: Some(90000.0),
+        quantity: Some(0.001),
+        time_in_force: Some(TimeInForce::GTC),
+        ..Default::default()
+    },
+    pending: OrderListLeg {
+        order_type: Some(OrderType::Limit),
+        side: Some(OrderSide::Sell),
+        price: Some(120000.0),
+        time_in_force: Some(TimeInForce::GTC),
+        ..Default::default()
+    },
+    list_client_order_id: None,
+    new_order_resp_type: None,
+    self_trade_prevention_mode: None,
+})?;
+account.cancel_order_list("BTCUSDT", Some(list.order_list_id as u64), None)?;
+
+// Smart Order Routing, on the symbols listed under `sors` in the exchange information
+let mut order = SorOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit, 0.5);
+order.price = Some(31000.0);
+order.time_in_force = Some(TimeInForce::GTC);
+account.test_sor_order(order.clone())?; // validate only
+account.sor_order(order)?;
+```
+
+`quoteNotionalLimit` (the most quote asset a `BUY` order may spend) is a field of
+`OrderListLeg` for order lists, and a raw parameter of `custom_order_with_params` for single
+orders. Symbols accept it when `market_quote_notional_limit_allowed` /
+`limit_quote_notional_limit_allowed` is true in the exchange information.
+
+New market data: `market.get_execution_rules(..)`, `get_reference_price(..)`,
+`get_reference_price_calculation(..)` and `get_historical_block_trades(..)`.
+
+### FUTURES
+
+```rust
+use binance::api::*;
+use binance::account::OrderSide;
+use binance::futures::account::*;
+use binance::futures::market::FuturesMarket;
+
+let market: FuturesMarket = Binance::new(None, None);
+let account: FuturesAccount = Binance::new(api_key, secret_key);
+
+let price = market.get_price_v2("BTCUSDT")?.price;
+
+// LIMIT and MARKET orders
+let mut order = CustomOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit);
+order.qty = Some(0.003);
+order.price = Some(40000.0);
+order.time_in_force = Some(TimeInForce::GTC);
+account.test_order(order.clone())?; // validate only
+let placed = account.custom_order(order)?;
+
+// Change price and quantity of up to 5 orders at once
+account.modify_batch_orders(vec![ModifyOrderRequest {
+    symbol: "BTCUSDT".into(),
+    side: OrderSide::Buy,
+    order_id: Some(placed.order_id),
+    orig_client_order_id: None,
+    quantity: 0.004,
+    price: Some(39000.0),
+    price_match: None,
+    modify_id: None,
+    reduce_only: None,
+}])?;
+account.cancel_order("BTCUSDT", placed.order_id)?;
+
+// Conditional orders (stop, take profit, trailing stop) go through the Algo service
+let mut stop = CustomOrderRequest::new("BTCUSDT", OrderSide::Sell, OrderType::StopMarket);
+stop.stop_price = Some(35000.0);
+stop.close_position = Some(true);
+let algo = account.custom_algo_order(stop)?;
+account.cancel_algo_order(algo.algo_id)?;
+```
+
+Also available: convert (`get_convert_pairs`, `get_convert_quote`, `accept_convert_quote`,
+`get_convert_order_status`), order / trade / income history downloads
+(`get_order_history_download_id` and friends) and `get_pm_account_info`.
+
+### TRADFI PERPETUALS
+
+Stocks, ETFs, commodities and FX trade on USDⓈ-M futures as TradFi perpetuals (`TSLAUSDT`,
+`NVDAUSDT`, `SPYUSDT`, `XAUUSDT`, ...). They are regular futures symbols: every
+`FuturesMarket` and `FuturesAccount` method works on them unchanged. What is specific to
+them:
+
+- the contract type is `TRADIFI_PERPETUAL` (Binance's spelling), exposed as
+  `Symbol::is_tradfi()`; `underlying_type` names the market (`EQUITY`, `COMMODITY`, `FX`,
+  `HK_EQUITY`, `KR_EQUITY`, ...)
+- each market has trading sessions, see `get_trading_schedule()` and the `tradingSession`
+  websocket stream
+- leverage caps are low (5x on equities). Lower the symbol's leverage first, otherwise
+  orders fail with `-2027`
+- limit prices must stay within 3% of the mark price
+- the account must have signed the TradFi-Perps agreement once, on the website or with
+  `account.sign_tradfi_perps_agreement()`
+
+```rust
+use binance::api::*;
+use binance::account::OrderSide;
+use binance::futures::account::*;
+use binance::futures::general::FuturesGeneral;
+use binance::futures::market::FuturesMarket;
+
+let general: FuturesGeneral = Binance::new(None, None);
+let market: FuturesMarket = Binance::new(None, None);
+let account: FuturesAccount = Binance::new(api_key, secret_key);
+
+// Which TradFi contracts exist?
+let info = general.exchange_info()?;
+for symbol in info.symbols.iter().filter(|s| s.is_tradfi()) {
+    println!("{} {:?}", symbol.symbol, symbol.underlying_type);
+}
+
+// Is the stock market open? Sessions are PRE_MARKET, REGULAR, AFTER_MARKET, OVERNIGHT
+// or NO_TRADING.
+let schedule = market.get_trading_schedule()?;
+for session in &schedule.market_schedules["EQUITY"].sessions {
+    println!("{} -> {}: {}", session.start_time, session.end_time, session.session_type);
+}
+
+// Buy 0.1 TSLA at market with 5x leverage, then close the position
+account.change_initial_leverage("TSLAUSDT", 5)?;
+account.market_buy("TSLAUSDT", 0.1)?;
+
+let mut close = CustomOrderRequest::new("TSLAUSDT", OrderSide::Sell, OrderType::Market);
+close.qty = Some(0.1);
+close.reduce_only = Some(true);
+account.custom_order(close)?;
+```
+
+A complete walk-through (limit order, market order, stop loss, position, close) is in
+[examples/binance_futures_tradfi.rs](./examples/binance_futures_tradfi.rs).
+
 ### USER STREAM CONFIGURATION
 
 Binance retired the `listenKey` based spot user data stream (`POST /api/v3/userDataStream`)
@@ -298,6 +477,19 @@ fn main() {
         println!("Error: {:?}", e);
     }
 }
+```
+
+To receive only some events, subscribe with a filter (values of a key are ORed, keys are
+ANDed):
+
+```rust
+let filter = UserDataStreamFilter {
+    event_types: vec!["executionReport".into()],
+    symbols: vec!["BTCUSDT".into()],
+    execution_types: vec!["TRADE".into()],
+    ..Default::default()
+};
+web_socket.connect_user_data_stream_with_filter("YOUR_KEY", "YOUR_SECRET", &config, &filter)?;
 ```
 
 #### TRADES

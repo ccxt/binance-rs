@@ -65,6 +65,15 @@ pub struct Symbol {
     pub time_in_force: Vec<String>,
 }
 
+impl Symbol {
+    /// Whether this is a TradFi perpetual (stock, ETF, commodity, FX or pre-market
+    /// contract). Binance spells the contract type `TRADIFI_PERPETUAL`; the kind of
+    /// underlying is in `underlying_type` (`EQUITY`, `COMMODITY`, `FX`, `HK_EQUITY`, ...).
+    pub fn is_tradfi(&self) -> bool {
+        self.contract_type.as_deref() == Some("TRADIFI_PERPETUAL")
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderBook {
@@ -533,6 +542,15 @@ pub enum BatchOrderResponse {
 pub enum BatchCancelResponse {
     Error { code: i64, msg: String },
     Order(CanceledOrder),
+}
+
+/// Element of the `PUT /fapi/v1/batchOrders` response.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(untagged)]
+pub enum BatchModifyResponse {
+    Error { code: i64, msg: String },
+    Order(ModifiedOrder),
 }
 
 /// Response of `PUT /fapi/v1/order` (modify order)
@@ -1521,6 +1539,18 @@ pub struct AlgoOrderUpdate {
     /// Whether a trailing stop has been activated
     #[serde(rename = "ia")]
     pub is_activated: Option<bool>,
+
+    /// Sub price type (e.g. `ChaseRatio`), only meaningful for `CHASE` orders
+    #[serde(rename = "spt")]
+    pub sub_price_type: Option<String>,
+
+    /// Sub price value, only meaningful for `CHASE` orders
+    #[serde(rename = "spv")]
+    pub sub_price_value: Option<String>,
+
+    /// Sub price limit value, only meaningful for `CHASE` orders
+    #[serde(rename = "splv")]
+    pub sub_price_limit_value: Option<String>,
 }
 
 /// `MARGIN_CALL` user data event
@@ -1604,4 +1634,347 @@ pub struct LeverageConfigUpdate {
 pub struct MultiAssetsConfigUpdate {
     #[serde(rename = "j")]
     pub multi_assets_mode: bool,
+}
+
+/// Element of `GET /fapi/v2/ticker/price`: latest price with its timestamp
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SymbolPriceV2 {
+    pub symbol: String,
+    #[serde(with = "string_or_float")]
+    pub price: f64,
+    /// Transaction time of the price
+    pub time: u64,
+}
+
+/// Response of `GET /fapi/v1/tradingSchedule`: trading sessions of the TradFi perpetual
+/// markets for the coming week.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TradingSchedule {
+    pub update_time: u64,
+    /// Keyed by market: `EQUITY`, `COMMODITY`, `FX`, `HK_EQUITY`, `KR_EQUITY`, `CN_EQUITY`,
+    /// `TW_EQUITY`, ...
+    pub market_schedules: BTreeMap<String, MarketSchedule>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MarketSchedule {
+    pub sessions: Vec<TradingSession>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TradingSession {
+    pub start_time: u64,
+    pub end_time: u64,
+    /// `PRE_MARKET`, `REGULAR`, `AFTER_MARKET`, `OVERNIGHT`, `NO_TRADING`
+    #[serde(rename = "type")]
+    pub session_type: String,
+}
+
+/// Response of the `GET /fapi/v1/{order,trade,income}/asyn` endpoints.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadId {
+    /// Average time taken by a download over the past 30 days, in milliseconds
+    pub avg_cost_timestamp_of_last30d: Option<u64>,
+    pub download_id: Option<String>,
+}
+
+/// Response of the `GET /fapi/v1/{order,trade,income}/asyn/id` endpoints.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadLink {
+    pub download_id: Option<String>,
+    /// `completed` or `processing`
+    pub status: Option<String>,
+    /// Empty until the file is ready; valid for 24 hours
+    pub url: Option<String>,
+    pub notified: Option<bool>,
+    pub expiration_timestamp: Option<i64>,
+    pub is_expired: Option<serde_json::Value>,
+}
+
+/// Element of `GET /fapi/v1/convert/exchangeInfo`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertPair {
+    pub from_asset: String,
+    pub to_asset: String,
+    #[serde(with = "string_or_float")]
+    pub from_asset_min_amount: f64,
+    #[serde(with = "string_or_float")]
+    pub from_asset_max_amount: f64,
+    #[serde(with = "string_or_float")]
+    pub to_asset_min_amount: f64,
+    #[serde(with = "string_or_float")]
+    pub to_asset_max_amount: f64,
+}
+
+/// Response of `POST /fapi/v1/convert/getQuote`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertQuote {
+    pub quote_id: String,
+    #[serde(with = "string_or_float")]
+    pub ratio: f64,
+    #[serde(with = "string_or_float")]
+    pub inverse_ratio: f64,
+    pub valid_timestamp: u64,
+    #[serde(with = "string_or_float")]
+    pub to_amount: f64,
+    #[serde(with = "string_or_float")]
+    pub from_amount: f64,
+}
+
+/// Response of `POST /fapi/v1/convert/acceptQuote`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertAccepted {
+    #[serde(with = "string_or_i64")]
+    pub order_id: i64,
+    pub create_time: u64,
+    /// `PROCESS`, `ACCEPT_SUCCESS`, `SUCCESS` or `FAIL`
+    pub order_status: String,
+}
+
+/// Response of `GET /fapi/v1/convert/orderStatus`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertOrderStatus {
+    #[serde(with = "string_or_i64")]
+    pub order_id: i64,
+    pub order_status: String,
+    pub from_asset: String,
+    #[serde(with = "string_or_float")]
+    pub from_amount: f64,
+    pub to_asset: String,
+    #[serde(with = "string_or_float")]
+    pub to_amount: f64,
+    #[serde(with = "string_or_float")]
+    pub ratio: f64,
+    #[serde(with = "string_or_float")]
+    pub inverse_ratio: f64,
+    pub create_time: u64,
+}
+
+/// Response of `GET /fapi/v1/pmAccountInfo`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PmAccountInfo {
+    /// Classic Portfolio Margin maximum virtual amount for transfer out, in USD
+    #[serde(rename = "maxWithdrawAmountUSD", with = "string_or_float")]
+    pub max_withdraw_amount_usd: f64,
+    pub asset: String,
+    /// Maximum amount for transfer out, in `asset`
+    #[serde(rename = "maxWithdrawAmount", with = "string_or_float")]
+    pub max_withdraw_amount: f64,
+}
+
+/// `<symbol>@compositeIndex` stream event
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CompositeIndexEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "p")]
+    pub price: String,
+    /// Base asset category
+    #[serde(rename = "C")]
+    pub category: Option<String>,
+    #[serde(rename = "c")]
+    pub composition: Vec<CompositeIndexAsset>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CompositeIndexAsset {
+    #[serde(rename = "b")]
+    pub base_asset: String,
+    #[serde(rename = "q")]
+    pub quote_asset: String,
+    #[serde(rename = "w")]
+    pub weight_in_quantity: String,
+    #[serde(rename = "W")]
+    pub weight_in_percentage: String,
+    #[serde(rename = "i")]
+    pub index_price: String,
+}
+
+/// `!contractInfo` stream event: a symbol was listed, settled, or its brackets changed
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ContractInfoEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "ps")]
+    pub pair: Option<String>,
+    #[serde(rename = "ct")]
+    pub contract_type: String,
+    #[serde(rename = "dt")]
+    pub delivery_date: u64,
+    #[serde(rename = "ot")]
+    pub onboard_date: u64,
+    #[serde(rename = "cs")]
+    pub contract_status: String,
+    /// Notional brackets, only present when they changed
+    #[serde(rename = "bks", default)]
+    pub brackets: Vec<ContractInfoBracket>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ContractInfoBracket {
+    #[serde(rename = "bs")]
+    pub bracket: u32,
+    #[serde(rename = "bnf")]
+    pub notional_floor: f64,
+    #[serde(rename = "bnc")]
+    pub notional_cap: f64,
+    #[serde(rename = "mmr")]
+    pub maint_margin_ratio: f64,
+    /// Auxiliary number for quick calculation
+    #[serde(rename = "cf")]
+    pub cum: f64,
+    #[serde(rename = "mi")]
+    pub min_leverage: u32,
+    #[serde(rename = "ma")]
+    pub max_leverage: u32,
+}
+
+/// `!assetIndex@arr` / `<assetSymbol>@assetIndex` stream event (multi-assets mode)
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AssetIndexEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "i")]
+    pub index_price: String,
+    #[serde(rename = "b")]
+    pub bid_buffer: String,
+    #[serde(rename = "a")]
+    pub ask_buffer: String,
+    #[serde(rename = "B")]
+    pub bid_rate: String,
+    #[serde(rename = "A")]
+    pub ask_rate: String,
+    #[serde(rename = "q")]
+    pub auto_exchange_bid_buffer: String,
+    #[serde(rename = "g")]
+    pub auto_exchange_ask_buffer: String,
+    #[serde(rename = "Q")]
+    pub auto_exchange_bid_rate: String,
+    #[serde(rename = "G")]
+    pub auto_exchange_ask_rate: String,
+}
+
+/// `tradingSession` stream event: session change of a TradFi market. `event_type` names
+/// the market: `EquityUpdate`, `CommodityUpdate`, `FXUpdate`, `HK_EquityUpdate`, ...
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TradingSessionEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "t")]
+    pub session_start_time: u64,
+    #[serde(rename = "T")]
+    pub session_end_time: u64,
+    #[serde(rename = "S")]
+    pub session_type: String,
+}
+
+/// `CONDITIONAL_ORDER_TRIGGER_REJECT` user data event
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ConditionalOrderTriggerRejectEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "T")]
+    pub message_send_time: u64,
+    #[serde(rename = "or")]
+    pub order_reject: ConditionalOrderReject,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ConditionalOrderReject {
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "i")]
+    pub order_id: u64,
+    #[serde(rename = "r")]
+    pub reason: String,
+}
+
+/// `STRATEGY_UPDATE` user data event: a strategy was created, cancelled or expired
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct StrategyUpdateEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "T")]
+    pub transaction_time: u64,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "su")]
+    pub strategy: StrategyUpdate,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct StrategyUpdate {
+    #[serde(rename = "si")]
+    pub strategy_id: u64,
+    #[serde(rename = "st")]
+    pub strategy_type: String,
+    #[serde(rename = "ss")]
+    pub strategy_status: String,
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "ut")]
+    pub update_time: u64,
+    #[serde(rename = "c")]
+    pub op_code: i64,
+}
+
+/// `GRID_UPDATE` user data event: a sub order of a grid strategy was (partially) filled
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GridUpdateEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+    #[serde(rename = "T")]
+    pub transaction_time: u64,
+    #[serde(rename = "E")]
+    pub event_time: u64,
+    #[serde(rename = "gu")]
+    pub grid: GridUpdate,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GridUpdate {
+    #[serde(rename = "si")]
+    pub strategy_id: u64,
+    #[serde(rename = "st")]
+    pub strategy_type: String,
+    #[serde(rename = "ss")]
+    pub strategy_status: String,
+    #[serde(rename = "s")]
+    pub symbol: String,
+    #[serde(rename = "r")]
+    pub realized_pnl: String,
+    #[serde(rename = "up")]
+    pub unmatched_average_price: String,
+    #[serde(rename = "uq")]
+    pub unmatched_qty: String,
+    #[serde(rename = "uf")]
+    pub unmatched_fee: String,
+    #[serde(rename = "mp")]
+    pub matched_pnl: String,
+    #[serde(rename = "ut")]
+    pub update_time: u64,
 }

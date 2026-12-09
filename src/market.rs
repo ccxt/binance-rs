@@ -1,7 +1,8 @@
 use crate::util::{build_request, json_string_array};
 use crate::model::{
-    AggTrade, AveragePrice, BookTickers, KlineSummaries, KlineSummary, OrderBook, PriceStats,
-    Prices, SymbolPrice, TickerStats, Tickers, Trade,
+    AggTrade, AveragePrice, BlockTrade, BookTickers, ExecutionRules, KlineSummaries, KlineSummary,
+    OrderBook, PriceStats, Prices, ReferencePrice, ReferencePriceCalculation, SymbolPrice,
+    TickerStats, Tickers, Trade,
 };
 use crate::client::Client;
 use crate::errors::Result;
@@ -359,5 +360,91 @@ impl Market {
         parameters.insert("symbols".into(), json_string_array(symbols));
         let request = build_request(parameters);
         self.client.get(API::Spot(Spot::Ticker24hr), Some(request))
+    }
+
+    /// Execution rules (`GET /api/v3/executionRules`) of one symbol, or of every symbol
+    /// when `None`.
+    pub fn get_execution_rules<S>(&self, symbol: S) -> Result<ExecutionRules>
+    where
+        S: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(symbol) = symbol.into() {
+            parameters.insert("symbol".into(), symbol);
+        }
+        let request = build_request(parameters);
+        self.client
+            .get(API::Spot(Spot::ExecutionRules), Some(request))
+    }
+
+    /// Execution rules for a list of symbols.
+    pub fn get_execution_rules_for_symbols<S: AsRef<str>>(
+        &self, symbols: &[S],
+    ) -> Result<ExecutionRules> {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("symbols".into(), json_string_array(symbols));
+        let request = build_request(parameters);
+        self.client
+            .get(API::Spot(Spot::ExecutionRules), Some(request))
+    }
+
+    /// Execution rules of every symbol in the given trading status (`TRADING`, `HALT`,
+    /// `BREAK`, `CANCEL_ONLY`).
+    pub fn get_execution_rules_by_status<S>(&self, symbol_status: S) -> Result<ExecutionRules>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("symbolStatus".into(), symbol_status.into());
+        let request = build_request(parameters);
+        self.client
+            .get(API::Spot(Spot::ExecutionRules), Some(request))
+    }
+
+    /// Reference price of a symbol (`GET /api/v3/referencePrice`).
+    ///
+    /// Fails with `-2043` when the symbol never had a reference price.
+    pub fn get_reference_price<S>(&self, symbol: S) -> Result<ReferencePrice>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("symbol".into(), symbol.into());
+        let request = build_request(parameters);
+        self.client
+            .get(API::Spot(Spot::ReferencePrice), Some(request))
+    }
+
+    /// How the reference price of a symbol is calculated
+    /// (`GET /api/v3/referencePrice/calculation`).
+    pub fn get_reference_price_calculation<S>(&self, symbol: S) -> Result<ReferencePriceCalculation>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("symbol".into(), symbol.into());
+        let request = build_request(parameters);
+        self.client
+            .get(API::Spot(Spot::ReferencePriceCalculation), Some(request))
+    }
+
+    /// Block trades (`GET /api/v3/historicalBlockTrades`), starting at block trade id
+    /// `from_id`. `limit` defaults to 500, maximum 1000.
+    pub fn get_historical_block_trades<S, L>(
+        &self, symbol: S, from_id: u64, limit: L,
+    ) -> Result<Vec<BlockTrade>>
+    where
+        S: Into<String>,
+        L: Into<Option<u16>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("symbol".into(), symbol.into());
+        parameters.insert("fromId".into(), from_id.to_string());
+        if let Some(lt) = limit.into() {
+            parameters.insert("limit".into(), lt.to_string());
+        }
+        let request = build_request(parameters);
+        self.client
+            .get(API::Spot(Spot::HistoricalBlockTrades), Some(request))
     }
 }

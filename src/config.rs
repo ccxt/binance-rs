@@ -23,6 +23,15 @@ pub const SPOT_WS_TESTNET: &str = "wss://testnet.binance.vision/ws";
 pub const SPOT_WS_API_MAINNET: &str = "wss://ws-api.binance.com:443/ws-api/v3";
 pub const SPOT_WS_API_TESTNET: &str = "wss://ws-api.testnet.binance.vision/ws-api/v3";
 
+/// Spot Demo Trading: real market prices, simulated funds. Needs demo API keys.
+pub const SPOT_DEMO: &str = "https://demo-api.binance.com";
+pub const SPOT_WS_DEMO: &str = "wss://demo-stream.binance.com/ws";
+pub const SPOT_WS_API_DEMO: &str = "wss://demo-ws-api.binance.com/ws-api/v3";
+
+/// USDⓈ-M Futures Demo Trading REST endpoint. Its websocket streams are the testnet ones.
+pub const FUTURES_DEMO: &str = "https://demo-fapi.binance.com";
+pub const FUTURES_WS_DEMO: &str = "wss://fstream.binancefuture.com/ws";
+
 pub const FUTURES_MAINNET: &str = "https://fapi.binance.com";
 pub const FUTURES_TESTNET: &str = "https://testnet.binancefuture.com";
 
@@ -65,6 +74,17 @@ impl Config {
             .set_ws_api_endpoint(SPOT_WS_API_TESTNET)
             .set_futures_rest_api_endpoint(FUTURES_TESTNET)
             .set_futures_ws_endpoint(FUTURES_WS_TESTNET)
+    }
+
+    /// Configuration for Binance Demo Trading (`demo-api.binance.com` and
+    /// `demo-fapi.binance.com`), which replaced the testnets for most users.
+    pub fn demo() -> Self {
+        Self::default()
+            .set_rest_api_endpoint(SPOT_DEMO)
+            .set_ws_endpoint(SPOT_WS_DEMO)
+            .set_ws_api_endpoint(SPOT_WS_API_DEMO)
+            .set_futures_rest_api_endpoint(FUTURES_DEMO)
+            .set_futures_ws_endpoint(FUTURES_WS_DEMO)
     }
 
     pub fn set_rest_api_endpoint<T: Into<String>>(mut self, rest_api_endpoint: T) -> Self {
