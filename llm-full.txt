@@ -28,7 +28,7 @@ method. A shorter version is llm.txt. Notes for changing the crate itself are in
 
 ```toml
 [dependencies]
-binance = { git = "https://github.com/ccxt/binance-rs.git" }
+binance = "0.21"
 ```
 
 Rust 1.89 or newer (edition 2024). Optional feature `vendored-tls` builds OpenSSL from

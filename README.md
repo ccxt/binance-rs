@@ -28,7 +28,7 @@ Add this to your Cargo.toml
 
 ```toml
 [dependencies]
-binance = { git = "https://github.com/ccxt/binance-rs.git" }
+binance = "0.21"
 ```
 
 ## Rust >= 1.89.0
