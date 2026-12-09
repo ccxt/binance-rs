@@ -175,9 +175,12 @@ impl OrderListLeg {
         if let Some(tif) = &self.time_in_force {
             params.insert(format!("{}TimeInForce", prefix), tif.to_string());
         }
-        if let Some(id) = &self.client_order_id {
-            params.insert(format!("{}ClientOrderId", prefix), id.clone());
-        }
+        // Every order of a list carries a client order id with the broker prefix, like
+        // single orders do through `build_order`.
+        params.insert(
+            format!("{}ClientOrderId", prefix),
+            self.client_order_id.clone().unwrap_or_else(uuid_spot),
+        );
         if let Some(iq) = self.iceberg_qty {
             params.insert(format!("{}IcebergQty", prefix), iq.to_string());
         }

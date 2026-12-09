@@ -1083,6 +1083,8 @@ mod tests {
                 Matcher::UrlEncoded("belowStopPrice".into(), "1".into()),
                 Matcher::UrlEncoded("belowTimeInForce".into(), "GTC".into()),
                 Matcher::UrlEncoded("belowIcebergQty".into(), "1".into()),
+                Matcher::Regex(r"aboveClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+".into()),
+                Matcher::Regex(r"belowClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+".into()),
                 Matcher::UrlEncoded("listClientOrderId".into(), "lH1YDkuQKWiXVXHPSKYEIp".into()),
                 Matcher::UrlEncoded("selfTradePreventionMode".into(), "EXPIRE_TAKER".into()),
                 Matcher::Regex(r"timestamp=\d+".into()),
