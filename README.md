@@ -52,6 +52,7 @@ rustup install stable
   - [TRADES](#trades)
   - [KLINE](#kline)
   - [MULTIPLE STREAMS](#multiple-streams)
+- [SUPPORTED METHODS](#supported-methods)
 
 ### MARKET DATA
 
@@ -593,3 +594,44 @@ fn main() {
 ### Other Exchanges
 
 If you use [Bitfinex](https://www.bitfinex.com/) check out my [Rust library for bitfinex API](https://github.com/wisespace-io/bitfinex-rs)
+
+### Supported Methods
+
+Every method returns `binance::errors::Result<T>`. Deprecated methods (kept for compatibility) are not listed.
+
+#### Spot
+
+**`General`** (`binance::general`): `ping`, `get_server_time`, `exchange_info`, `exchange_info_with_params`, `get_symbol_info`
+
+**`Market`** (`binance::market`): `get_depth`, `get_custom_depth`, `get_trades`, `get_historical_trades`, `get_historical_block_trades`, `get_agg_trades`, `get_klines`, `get_ui_klines`, `get_price`, `get_all_prices`, `get_prices_for_symbols`, `get_average_price`, `get_book_ticker`, `get_all_book_tickers`, `get_24h_price_stats`, `get_all_24h_price_stats`, `get_24h_price_stats_for_symbols`, `get_trading_day_ticker`, `get_trading_day_tickers`, `get_rolling_window_ticker`, `get_rolling_window_tickers`, `get_execution_rules`, `get_execution_rules_for_symbols`, `get_execution_rules_by_status`, `get_reference_price`, `get_reference_price_calculation`
+
+**`Account`** (`binance::account`)
+- Account: `get_account`, `get_account_with_params`, `get_balance`, `get_account_commission`, `get_my_filters`, `get_order_rate_limits`, `get_prevented_matches`, `get_allocations`
+- Orders: `limit_buy`, `limit_sell`, `market_buy`, `market_sell`, `market_buy_using_quote_quantity`, `market_sell_using_quote_quantity`, `stop_limit_buy_order`, `stop_limit_sell_order`, `custom_order`, `custom_order_with_params`, `sor_order`, `cancel_order`, `cancel_order_with_client_id`, `cancel_all_open_orders`, `cancel_replace_order`, `cancel_replace_order_with_params`, `amend_order_keep_priority`
+- Test orders (validated, not executed): `test_limit_buy`, `test_limit_sell`, `test_market_buy`, `test_market_sell`, `test_market_buy_using_quote_quantity`, `test_market_sell_using_quote_quantity`, `test_stop_limit_buy_order`, `test_stop_limit_sell_order`, `test_custom_order`, `test_sor_order`, `test_order_status`, `test_cancel_order`
+- Order queries: `order_status`, `order_status_with_client_id`, `get_open_orders`, `get_all_open_orders`, `get_all_orders`, `get_order_amendments`, `trade_history`, `trade_history_from`, `trade_history_from_to`, `trade_history_with_params`
+- Order lists: `new_oco_order_list`, `new_oto_order_list`, `new_otoco_order_list`, `new_opo_order_list`, `new_opoco_order_list`, `get_order_list`, `get_order_list_with_client_id`, `get_all_order_lists`, `get_open_order_lists`, `cancel_order_list`
+
+**`Savings`** (`binance::savings`): `get_all_coins`, `asset_detail`, `deposit_address`, `transfer_funds`
+
+**`WebSockets`** (`binance::websockets`): `connect`, `connect_with_config`, `connect_multiple_streams`, `connect_user_data_stream`, `connect_user_data_stream_with_filter`, `event_loop`, `disconnect`. Events: `executionReport`, `outboundAccountPosition`, `balanceUpdate`, `listStatus`, `externalLockUpdate`, `eventStreamTerminated`, `serverShutdown`, aggTrade, trade, blockTrade, kline, depth, book ticker, mini/24h/rolling-window tickers.
+
+#### USDⓈ-M Futures
+
+**`FuturesGeneral`** (`binance::futures::general`): `ping`, `get_server_time`, `exchange_info`, `get_symbol_info`
+
+**`FuturesMarket`** (`binance::futures::market`): `get_depth`, `get_custom_depth`, `get_rpi_depth`, `get_trades`, `get_historical_trades`, `get_agg_trades`, `get_klines`, `get_continuous_klines`, `get_index_price_klines`, `get_mark_price_klines`, `get_premium_index_klines`, `get_price`, `get_all_prices`, `get_price_v2`, `get_all_prices_v2`, `get_book_ticker`, `get_all_book_tickers`, `get_24h_price_stats`, `get_all_24h_price_stats`, `get_mark_price`, `get_mark_prices`, `get_funding_rate_history`, `get_funding_info`, `open_interest`, `open_interest_statistics`, `top_long_short_account_ratio`, `top_long_short_position_ratio`, `global_long_short_account_ratio`, `taker_long_short_ratio`, `basis`, `get_insurance_balance`, `get_symbol_adl_risk`, `get_index_info`, `get_index_constituents`, `get_asset_index`, `get_delivery_price`, `get_trading_schedule`
+
+**`FuturesAccount`** (`binance::futures::account`)
+- Orders: `limit_buy`, `limit_sell`, `market_buy`, `market_sell`, `custom_order`, `custom_order_with_params`, `test_order`, `modify_order`, `cancel_order`, `cancel_order_with_client_id`, `cancel_all_open_orders`, `countdown_cancel_all`
+- Batch orders: `custom_batch_orders`, `custom_batch_orders_with_params`, `modify_batch_orders`, `cancel_batch_orders`, `cancel_batch_orders_with_client_ids`
+- Conditional (algo) orders: `stop_market_close_buy`, `stop_market_close_sell`, `custom_algo_order`, `custom_algo_order_with_params`, `cancel_algo_order`, `cancel_algo_order_with_client_id`, `cancel_all_open_algo_orders`, `get_algo_order`, `get_algo_order_with_client_id`, `get_open_algo_orders`, `get_all_algo_orders`
+- Order queries: `order_status`, `order_status_with_client_id`, `get_open_order`, `get_all_open_orders`, `get_all_orders`, `get_order_amendments`, `get_user_trades`, `get_force_orders`
+- Account and positions: `account_information_v3`, `account_balance_v3`, `position_information_v3`, `get_account_config`, `get_symbol_config`, `get_commission_rate`, `get_leverage_brackets`, `get_adl_quantile`, `get_api_trading_status`, `get_order_rate_limits`, `get_income`, `get_position_margin_history`, `get_pm_account_info`
+- Settings: `change_initial_leverage`, `change_margin_type`, `change_position_margin`, `change_position_mode`, `get_position_mode`, `change_multi_assets_margin`, `get_multi_assets_margin`, `set_fee_burn`, `get_fee_burn`, `sign_tradfi_perps_agreement`
+- History downloads: `get_order_history_download_id`, `get_order_history_download_link`, `get_trade_history_download_id`, `get_trade_history_download_link`, `get_income_history_download_id`, `get_income_history_download_link`
+- Convert: `get_convert_pairs`, `get_convert_quote`, `accept_convert_quote`, `get_convert_order_status`
+
+**`FuturesUserStream`** (`binance::futures::userstream`): `start`, `keep_alive`, `close`
+
+**`FuturesWebSockets`** (`binance::futures::websockets`): `connect`, `connect_with_route`, `connect_with_config`, `connect_multiple_streams`, `connect_multiple_streams_with_route`, `event_loop`, `disconnect`. Events: `ORDER_TRADE_UPDATE`, `TRADE_LITE`, `ACCOUNT_UPDATE`, `ACCOUNT_CONFIG_UPDATE`, `MARGIN_CALL`, `ALGO_UPDATE`, `CONDITIONAL_ORDER_TRIGGER_REJECT`, `STRATEGY_UPDATE`, `GRID_UPDATE`, `listenKeyExpired`, aggTrade, trade, mark price, index price, klines (regular, continuous, index), liquidations, depth, book ticker, mini/24h tickers, compositeIndex, contractInfo, assetIndex, tradingSession.
