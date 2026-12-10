@@ -14,6 +14,8 @@ pub struct Savings {
 
 impl Savings {
     /// Get all coins available for deposit and withdrawal
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/wallet/capital/all-coins-info>
     pub fn get_all_coins(&self) -> Result<Vec<CoinInfo>> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -21,6 +23,8 @@ impl Savings {
     }
 
     /// Fetch details of assets supported on Binance.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/wallet/asset/asset-detail>
     pub fn asset_detail(&self, asset: Option<String>) -> Result<BTreeMap<String, AssetDetail>> {
         let mut parameters = BTreeMap::new();
         if let Some(asset) = asset {
@@ -35,6 +39,8 @@ impl Savings {
     ///
     /// You can get the available networks using `get_all_coins`.
     /// If no network is specified, the address for the default network is returned.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/wallet/capital/deposite-address>
     pub fn deposit_address<S>(&self, coin: S, network: Option<String>) -> Result<DepositAddress>
     where
         S: Into<String>,
@@ -49,6 +55,7 @@ impl Savings {
             .get_signed(API::Savings(Sapi::DepositAddress), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/derivatives/usds-margined-futures/account/rest-api/New-Future-Account-Transfer>
     pub fn transfer_funds<S>(
         &self, asset: S, amount: f64, transfer_type: SpotFuturesTransferType,
     ) -> Result<TransactionId>

@@ -52,6 +52,8 @@ impl FuturesStreamRoute {
     }
 
     /// Pick the route a stream name belongs to.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice>
     pub fn for_stream(stream: &str) -> FuturesStreamRoute {
         let name = stream.split('@').nth(1).unwrap_or("");
         if stream == "!bookTicker" ||
@@ -109,6 +111,8 @@ impl FuturesWebsocketAPI {
 }
 
 /// Build the stream URL for a market, route and subscription.
+///
+/// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
 pub fn futures_stream_url(
     market: &FuturesMarket, route: FuturesStreamRoute, subscription: &str,
 ) -> String {
@@ -206,6 +210,8 @@ impl<'a> FuturesWebSockets<'a> {
 
     /// Connect to a single stream (or a listen key), picking the routed entry point
     /// (`/public`, `/market` or `/private`) from the stream name.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn connect(&mut self, market: &FuturesMarket, subscription: &'a str) -> Result<()> {
         let route = Self::default_route(market, subscription);
         self.connect_with_route(market, route, subscription)
@@ -222,6 +228,8 @@ impl<'a> FuturesWebSockets<'a> {
     }
 
     /// Connect to a single stream on an explicit route.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice>
     pub fn connect_with_route(
         &mut self, market: &FuturesMarket, route: FuturesStreamRoute, subscription: &str,
     ) -> Result<()> {
@@ -230,6 +238,8 @@ impl<'a> FuturesWebSockets<'a> {
 
     /// Connect to `config.futures_ws_endpoint`; the endpoint is used verbatim, so include the
     /// route and `/ws/<stream>` part in it.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn connect_with_config(
         &mut self, market: &FuturesMarket, subscription: &'a str, config: &'a Config,
     ) -> Result<()> {
@@ -244,6 +254,8 @@ impl<'a> FuturesWebSockets<'a> {
 
     /// Connect to several streams at once. All streams must belong to the same route; the
     /// route is picked from the first stream.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn connect_multiple_streams(
         &mut self, market: &FuturesMarket, endpoints: &[String],
     ) -> Result<()> {
@@ -255,6 +267,8 @@ impl<'a> FuturesWebSockets<'a> {
     }
 
     /// Connect to several streams at once on an explicit route.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice>
     pub fn connect_multiple_streams_with_route(
         &mut self, market: &FuturesMarket, route: FuturesStreamRoute, endpoints: &[String],
     ) -> Result<()> {
@@ -288,6 +302,7 @@ impl<'a> FuturesWebSockets<'a> {
         self.handle_msg(msg)
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/user-data-streams>
     pub fn handle_msg(&mut self, msg: &str) -> Result<()> {
         let value: serde_json::Value = serde_json::from_str(msg)?;
 
@@ -402,6 +417,7 @@ impl<'a> FuturesWebSockets<'a> {
         Ok(())
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn event_loop(&mut self, running: &AtomicBool) -> Result<()> {
         while running.load(Ordering::Relaxed) {
             if let Some(ref mut socket) = self.socket {

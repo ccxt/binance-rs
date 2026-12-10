@@ -121,6 +121,8 @@ impl UserDataStreamFilter {
 ///
 /// The signature payload is the alphabetically sorted `key=value&...` string of all
 /// params (`apiKey`, optional `recvWindow`, `timestamp`), signed with HMAC-SHA256.
+///
+/// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-api/user-data-stream#user-data-stream-subscribe-signature>
 pub fn user_data_stream_subscribe_request(
     api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str,
 ) -> String {
@@ -136,6 +138,8 @@ pub fn user_data_stream_subscribe_request(
 
 /// Same as [`user_data_stream_subscribe_request`] with an event `filter`. The filter is
 /// part of the signed payload as compact JSON with sorted keys; an empty filter is omitted.
+///
+/// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-api/user-data-stream#user-data-stream-subscribe-signature>
 pub fn user_data_stream_subscribe_request_with_filter(
     api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str,
     filter: &UserDataStreamFilter,
@@ -153,6 +157,8 @@ pub fn user_data_stream_subscribe_request_with_filter(
 
 /// Same as [`user_data_stream_subscribe_request_with_filter`] with any [`Signer`]
 /// (HMAC, RSA or Ed25519). Fails only if the signer's key could not be parsed.
+///
+/// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-api/user-data-stream#user-data-stream-subscribe-signature>
 pub fn user_data_stream_subscribe_request_with_signer(
     api_key: &str, signer: &Signer, recv_window: u64, timestamp: u64, id: &str,
     filter: &UserDataStreamFilter,
@@ -231,14 +237,17 @@ impl<'a> WebSockets<'a> {
         }
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams>
     pub fn connect(&mut self, subscription: &str) -> Result<()> {
         self.connect_wss(&WebsocketAPI::Default.params(subscription))
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams>
     pub fn connect_with_config(&mut self, subscription: &str, config: &Config) -> Result<()> {
         self.connect_wss(&WebsocketAPI::Custom(config.ws_endpoint.clone()).params(subscription))
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams#general-wss-information>
     pub fn connect_multiple_streams(&mut self, endpoints: &[String]) -> Result<()> {
         self.connect_wss(&WebsocketAPI::MultiStream.params(&endpoints.join("/")))
     }
@@ -252,6 +261,8 @@ impl<'a> WebSockets<'a> {
     ///
     /// Events arrive wrapped as `{"subscriptionId": n, "event": {...}}` and are unwrapped
     /// by [`WebSockets::handle_msg`]. Run [`WebSockets::event_loop`] as usual afterwards.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-api/user-data-stream#user-data-stream-subscribe-signature>
     pub fn connect_user_data_stream(
         &mut self, api_key: &str, secret_key: &str, config: &Config,
     ) -> Result<()> {
@@ -265,6 +276,8 @@ impl<'a> WebSockets<'a> {
 
     /// Same as [`WebSockets::connect_user_data_stream`], only delivering the events that
     /// pass `filter`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-api/user-data-stream#user-data-stream-subscribe-signature>
     pub fn connect_user_data_stream_with_filter(
         &mut self, api_key: &str, secret_key: &str, config: &Config, filter: &UserDataStreamFilter,
     ) -> Result<()> {
@@ -275,6 +288,8 @@ impl<'a> WebSockets<'a> {
 
     /// Same as [`WebSockets::connect_user_data_stream_with_filter`] with an explicit
     /// [`Signer`] (HMAC, RSA or Ed25519).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-api/user-data-stream#user-data-stream-subscribe-signature>
     pub fn connect_user_data_stream_with_signer(
         &mut self, api_key: &str, signer: &Signer, config: &Config, filter: &UserDataStreamFilter,
     ) -> Result<()> {
@@ -319,6 +334,7 @@ impl<'a> WebSockets<'a> {
         self.handle_msg(msg)
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/user-data-stream>
     pub fn handle_msg(&mut self, msg: &str) -> Result<()> {
         let value: serde_json::Value = serde_json::from_str(msg)?;
 
@@ -407,6 +423,7 @@ impl<'a> WebSockets<'a> {
         Ok(())
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams#general-wss-information>
     pub fn event_loop(&mut self, running: &AtomicBool) -> Result<()> {
         while running.load(Ordering::Relaxed) {
             if let Some(ref mut socket) = self.socket {
