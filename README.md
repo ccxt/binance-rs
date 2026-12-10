@@ -1,5 +1,7 @@
 # binance-rs
 
+A Rust SDK for the [Binance](https://accounts.binance.com/register?ref=CCXTCOM) API.
+
 Unofficial Rust Library for the [Binance Spot API](https://developers.binance.com/docs/binance-spot-api-docs) and the [Binance USDⓈ-M Futures API](https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info).
 
 Endpoints and models track the official changelogs as of December 2026, including:
