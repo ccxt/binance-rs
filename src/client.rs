@@ -252,16 +252,15 @@ impl Client {
             StatusCode::SERVICE_UNAVAILABLE => {
                 bail!("Service Unavailable");
             }
-            StatusCode::UNAUTHORIZED => {
-                bail!("Unauthorized");
-            }
-            StatusCode::BAD_REQUEST => {
-                let error: BinanceContentError = response.json()?;
-
-                Err(ErrorKind::BinanceError(error).into())
-            }
-            s => {
-                bail!(format!("Received response: {:?}", s));
+            status => {
+                // Binance answers 4xx (400 bad request, 401 bad key, 403 WAF, 418 IP ban,
+                // 429 rate limit) with a `{"code": ..., "msg": ...}` body; surface it so the
+                // caller sees the reason instead of only the status.
+                let body = response.text().unwrap_or_default();
+                match serde_json::from_str::<BinanceContentError>(&body) {
+                    Ok(error) => Err(ErrorKind::BinanceError(error).into()),
+                    Err(_) => bail!(format!("Received response: {:?} {}", status, body)),
+                }
             }
         }
     }
