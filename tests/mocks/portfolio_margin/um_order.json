@@ -1,0 +1,19 @@
+{
+  "clientOrderId": "testOrder",
+  "cumQty": "0",
+  "executedQty": "0",
+  "orderId": 22542179,
+  "origQty": "10",
+  "price": "0",
+  "reduceOnly": false,
+  "side": "SELL",
+  "positionSide": "SHORT",
+  "status": "NEW",
+  "symbol": "BTCUSDT",
+  "timeInForce": "GTC",
+  "type": "LIMIT",
+  "selfTradePreventionMode": "NONE",
+  "goodTillDate": 0,
+  "updateTime": 1566818724722,
+  "priceMatch": "NONE"
+}

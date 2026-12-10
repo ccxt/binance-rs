@@ -1,0 +1,17 @@
+{
+  "clientOrderId": "testOrder",
+  "cumQty": "0",
+  "executedQty": "0",
+  "orderId": 22542179,
+  "origQty": "10",
+  "price": "0",
+  "reduceOnly": false,
+  "side": "SELL",
+  "positionSide": "SHORT",
+  "status": "NEW",
+  "symbol": "BTCUSD_200925",
+  "pair": "BTCUSD",
+  "timeInForce": "GTC",
+  "type": "LIMIT",
+  "updateTime": 1566818724722
+}

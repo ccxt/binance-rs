@@ -978,7 +978,7 @@ impl FuturesAccount {
     }
 
     /// Parameters for `POST /fapi/v1/order` and `POST /fapi/v1/batchOrders`.
-    fn build_order(
+    pub(crate) fn build_order(
         order: CustomOrderRequest, request_params: Option<BTreeMap<String, String>>,
     ) -> BTreeMap<String, String> {
         let mut parameters = BTreeMap::new();
@@ -1054,7 +1054,7 @@ impl FuturesAccount {
     /// Parameters for `POST /fapi/v1/algoOrder`: same as a regular order except that the
     /// trigger price is `triggerPrice`, the activation price `activatePrice` and the client
     /// id `clientAlgoId`.
-    fn build_algo_order(
+    pub(crate) fn build_algo_order(
         order: CustomOrderRequest, request_params: Option<BTreeMap<String, String>>,
     ) -> BTreeMap<String, String> {
         let mut parameters = BTreeMap::new();

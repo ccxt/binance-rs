@@ -4,11 +4,20 @@ A Rust SDK for the [Binance](https://accounts.binance.com/register?ref=CCXTCOM) 
 
 Unofficial Rust Library for the [Binance Spot API](https://developers.binance.com/docs/binance-spot-api-docs) and the [Binance USDⓈ-M Futures API](https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info).
 
-Endpoints and models track the official changelogs as of December 2026, including:
+## Features
 
-- Spot: order lists (OCO/OTO/OTOCO/OPO/OPOCO), Smart Order Routing orders, execution rules, reference prices, block trades, `quoteNotionalLimit`, user data stream filters, cancel-replace, amend-keep-priority, commission rates, `myFilters`, order rate limits, trading-day and rolling-window tickers, `uiKlines`, and the WebSocket API user data stream that replaced the retired `listenKey` endpoints.
-- Futures: conditional orders through the Algo service (`/fapi/v1/algoOrder`), batch place/cancel, modify order, V3 account/balance/position endpoints, symbol and account config, leverage brackets, commission rate, funding rate history, long/short ratios, basis, insurance fund, routed `/public`, `/market` and `/private` websocket streams, the `ALGO_UPDATE` / `TRADE_LITE` events, TradFi perpetuals (stocks, commodities, FX) with their trading schedule, batch modify, test orders, convert, history downloads, and the contract info, asset index, composite index and trading session streams.
-- [Demo Trading](#demo-trading) for both, through `Config::demo()`.
+- Spot, USDⓈ-M Futures (including the Algo order service and TradFi perpetuals) and Portfolio Margin APIs, tracking the official changelogs as of December 2026
+- Demo Trading support (`Config::demo()`)
+- Testnet support
+- Customizable HTTP headers (`Config::set_header`)
+- Proxy support for REST requests (`Config::set_proxy`, HTTP or SOCKS5)
+- Customizable request parameters (`*_with_params` methods)
+- HMAC, RSA and Ed25519 API keys (`Config::set_key_type`)
+- RecvWindow and automatic timestamps
+- Overridable hostnames (Binance.US, API clusters, ...)
+- WebSocket streams and the WebSocket API user data stream (with event filters)
+- Verbose mode to debug HTTP requests and responses
+- Mock tests for every endpoint and live examples against Demo Trading
 
 Working with an AI coding assistant? See [llm.txt](./llm.txt) (short) and [llm-full.txt](./llm-full.txt) (complete reference).
 
@@ -50,9 +59,11 @@ rustup install stable
 - [ERROR HANDLING](#error-handling)
 - [TESTNET AND API CLUSTERS](#testnet-and-api-clusters)
 - [DEMO TRADING](#demo-trading)
+- [API KEYS AND HEADERS](#api-keys-and-headers)
 - [ORDER LISTS AND SMART ORDER ROUTING](#order-lists-and-smart-order-routing)
 - [FUTURES](#futures)
 - [TRADFI PERPETUALS](#tradfi-perpetuals)
+- [PORTFOLIO MARGIN](#portfolio-margin)
 - [USER STREAM CONFIGURATION](#user-stream-configuration)
 - [WEBSOCKETS](#websockets)
   - [USER STREAM](#user-stream)
@@ -290,6 +301,31 @@ cancels real orders on the demo exchange across spot, futures and TradFi contrac
 BINANCE_APIKEY=... BINANCE_SECRET=... cargo run --example binance_demo_trading
 ```
 
+### API KEYS AND HEADERS
+
+HMAC keys are the default. For RSA or Ed25519 keys set the key type and pass the PKCS#8 PEM
+private key as the secret; signatures are base64 and percent-encoded automatically, for REST
+and for the WebSocket API user data stream. Extra headers go on every REST request:
+
+```rust
+use binance::api::*;
+use binance::account::Account;
+use binance::config::Config;
+use binance::signer::KeyType;
+
+let private_key_pem = std::fs::read_to_string("ed25519-private.pem")?;
+let config = Config::default()
+    .set_key_type(KeyType::Ed25519)
+    .set_header("X-MBX-TIME-UNIT", "MICROSECOND")
+    .set_proxy("http://127.0.0.1:8080");
+let account: Account = Binance::new_with_config(Some(api_key), Some(private_key_pem), &config);
+```
+
+See [examples/binance-rsa-keys.rs](./examples/binance-rsa-keys.rs),
+[examples/binance-Ed25519-keys.rs](./examples/binance-Ed25519-keys.rs),
+[examples/custom-headers-request.rs](./examples/custom-headers-request.rs) and
+[examples/binance-proxy.rs](./examples/binance-proxy.rs).
+
 ### ORDER LISTS AND SMART ORDER ROUTING
 
 ```rust
@@ -437,6 +473,40 @@ account.custom_order(close)?;
 
 A complete walk-through (limit order, market order, stop loss, position, close) is in
 [examples/binance_futures_tradfi.rs](./examples/binance_futures_tradfi.rs).
+
+### PORTFOLIO MARGIN
+
+`PortfolioMargin` (`papi.binance.com`) trades USDⓈ-M futures (`um_*`), COIN-M futures (`cm_*`)
+and cross margin (`margin_*`) from one collateral pool. UM and CM orders reuse the futures
+request types; margin orders use `MarginOrderRequest`.
+
+```rust
+use binance::api::*;
+use binance::account::{OrderSide, OrderType as SpotOrderType};
+use binance::futures::account::{CustomOrderRequest, OrderType, TimeInForce};
+use binance::portfolio_margin::account::{MarginOrderRequest, PortfolioMargin, SideEffectType};
+
+let pm: PortfolioMargin = Binance::new(api_key, secret_key);
+let account = pm.account_information()?;
+println!("uniMMR {} status {}", account.uni_mmr, account.account_status);
+
+let mut order = CustomOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit);
+order.qty = Some(0.01);
+order.price = Some(40000.0);
+order.time_in_force = Some(TimeInForce::GTC);
+let placed = pm.um_order(order)?;
+pm.cancel_um_order("BTCUSDT", Some(placed.order_id), None)?;
+
+let mut stop = CustomOrderRequest::new("BTCUSDT", OrderSide::Sell, OrderType::StopMarket);
+stop.stop_price = Some(35000.0);
+stop.close_position = Some(true);
+pm.um_algo_order(stop)?; // conditional orders go through /papi/v1/um/algo/order
+
+let mut margin = MarginOrderRequest::new("BTCUSDT", OrderSide::Buy, SpotOrderType::Market);
+margin.quote_order_qty = Some(100.0);
+margin.side_effect_type = Some(SideEffectType::MarginBuy);
+pm.margin_order(margin)?;
+```
 
 ### USER STREAM CONFIGURATION
 
@@ -642,3 +712,15 @@ Every method returns `binance::errors::Result<T>`. Deprecated methods (kept for 
 **`FuturesUserStream`** (`binance::futures::userstream`): `start`, `keep_alive`, `close`
 
 **`FuturesWebSockets`** (`binance::futures::websockets`): `connect`, `connect_with_route`, `connect_with_config`, `connect_multiple_streams`, `connect_multiple_streams_with_route`, `event_loop`, `disconnect`. Events: `ORDER_TRADE_UPDATE`, `TRADE_LITE`, `ACCOUNT_UPDATE`, `ACCOUNT_CONFIG_UPDATE`, `MARGIN_CALL`, `ALGO_UPDATE`, `CONDITIONAL_ORDER_TRIGGER_REJECT`, `STRATEGY_UPDATE`, `GRID_UPDATE`, `listenKeyExpired`, aggTrade, trade, mark price, index price, klines (regular, continuous, index), liquidations, depth, book ticker, mini/24h tickers, compositeIndex, contractInfo, assetIndex, tradingSession.
+
+#### Portfolio Margin
+
+**`PortfolioMargin`** (`binance::portfolio_margin::account`)
+- Account: `ping`, `account_information`, `account_balance`, `asset_balance`, `um_account`, `cm_account`, `um_position_risk`, `cm_position_risk`, `change_um_leverage`, `change_cm_leverage`, `um_position_mode`, `change_um_position_mode`, `um_user_trades`, `cm_user_trades`, `um_income`, `um_commission_rate`, `um_leverage_brackets`, `order_rate_limits`
+- Margin funding: `margin_max_borrowable`, `margin_max_withdraw`, `margin_borrow`, `margin_repay`, `bnb_transfer`, `fund_auto_collection`, `fund_collection_by_asset`, `auto_repay_futures_status`, `change_auto_repay_futures_status`, `repay_futures_negative_balance`
+- UM orders: `um_order`, `um_order_with_params`, `modify_um_order`, `cancel_um_order`, `cancel_all_um_open_orders`, `um_order_status`, `um_open_order`, `um_open_orders`, `um_all_orders`, `um_force_orders`, `um_algo_order`, `cancel_um_algo_order`, `cancel_all_um_algo_open_orders`, `um_algo_order_status`, `um_open_algo_orders`, `um_all_algo_orders`
+- CM orders: `cm_order`, `cancel_cm_order`, `cancel_all_cm_open_orders`, `cm_order_status`, `cm_open_orders`, `cm_all_orders`, `cm_force_orders`, `cm_conditional_order`, `cancel_cm_conditional_order`, `cancel_all_cm_open_conditional_orders`, `cm_open_conditional_orders`, `cm_conditional_order_history`
+- Margin orders: `margin_order`, `cancel_margin_order`, `cancel_all_margin_open_orders`, `margin_order_status`, `margin_open_orders`, `margin_all_orders`, `margin_oco_order`, `cancel_margin_oco`, `margin_oco_status`, `margin_open_ocos`, `margin_all_ocos`, `margin_my_trades`, `margin_force_orders`
+- User data stream: `start_user_data_stream`, `keep_alive_user_data_stream`, `close_user_data_stream`
+
+**`Signer`** (`binance::signer`): `new`, `key_type`, `sign`; `KeyType::{Hmac, Rsa, Ed25519}` selected with `Config::set_key_type`.

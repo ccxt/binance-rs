@@ -1,3 +1,5 @@
+use crate::signer::KeyType;
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub rest_api_endpoint: String,
@@ -11,7 +13,21 @@ pub struct Config {
     pub futures_rest_api_endpoint: String,
     pub futures_ws_endpoint: String,
 
+    /// Portfolio Margin REST endpoint (`https://papi.binance.com`)
+    pub portfolio_margin_rest_api_endpoint: String,
+
     pub recv_window: u64,
+
+    /// Kind of API key: HMAC secret (default), RSA or Ed25519 PKCS#8 private key.
+    /// Decides how the `secret_key` given to the clients is interpreted.
+    pub key_type: KeyType,
+
+    /// Extra HTTP headers sent with every REST request, e.g. `X-MBX-TIME-UNIT`.
+    pub headers: Vec<(String, String)>,
+
+    /// HTTP(S) or SOCKS5 proxy URL for REST requests, e.g. `http://user:pass@host:8080`.
+    /// Without it reqwest still honors the `HTTP_PROXY`/`HTTPS_PROXY` environment variables.
+    pub proxy: Option<String>,
 }
 
 pub const SPOT_MAINNET: &str = "https://api.binance.com";
@@ -34,6 +50,9 @@ pub const FUTURES_WS_DEMO: &str = "wss://fstream.binancefuture.com/ws";
 
 pub const FUTURES_MAINNET: &str = "https://fapi.binance.com";
 pub const FUTURES_TESTNET: &str = "https://testnet.binancefuture.com";
+
+pub const PORTFOLIO_MARGIN_MAINNET: &str = "https://papi.binance.com";
+pub const PORTFOLIO_MARGIN_TESTNET: &str = "https://testnet.binancefuture.com";
 
 pub const FUTURES_WS_MAINNET: &str = "wss://fstream.binance.com/ws";
 pub const FUTURES_WS_TESTNET: &str = "wss://fstream.binancefuture.com/ws";
@@ -61,7 +80,12 @@ impl Default for Config {
             futures_rest_api_endpoint: FUTURES_MAINNET.into(),
             futures_ws_endpoint: FUTURES_WS_MAINNET.into(),
 
+            portfolio_margin_rest_api_endpoint: PORTFOLIO_MARGIN_MAINNET.into(),
+
             recv_window: 5000,
+            key_type: KeyType::Hmac,
+            headers: Vec::new(),
+            proxy: None,
         }
     }
 }
@@ -74,6 +98,7 @@ impl Config {
             .set_ws_api_endpoint(SPOT_WS_API_TESTNET)
             .set_futures_rest_api_endpoint(FUTURES_TESTNET)
             .set_futures_ws_endpoint(FUTURES_WS_TESTNET)
+            .set_portfolio_margin_rest_api_endpoint(PORTFOLIO_MARGIN_TESTNET)
     }
 
     /// Configuration for Binance Demo Trading (`demo-api.binance.com` and
@@ -115,6 +140,32 @@ impl Config {
 
     pub fn set_recv_window(mut self, recv_window: u64) -> Self {
         self.recv_window = recv_window;
+        self
+    }
+
+    pub fn set_portfolio_margin_rest_api_endpoint<T: Into<String>>(mut self, endpoint: T) -> Self {
+        self.portfolio_margin_rest_api_endpoint = endpoint.into();
+        self
+    }
+
+    /// Use RSA or Ed25519 API keys: the `secret_key` passed to the clients must then be the
+    /// PKCS#8 PEM private key (`-----BEGIN PRIVATE KEY-----`).
+    pub fn set_key_type(mut self, key_type: KeyType) -> Self {
+        self.key_type = key_type;
+        self
+    }
+
+    /// Route REST requests through a proxy (`http://`, `https://` or `socks5://` URL).
+    pub fn set_proxy<T: Into<String>>(mut self, proxy: T) -> Self {
+        self.proxy = Some(proxy.into());
+        self
+    }
+
+    /// Add a header to every REST request. Setting a header twice replaces the first value.
+    pub fn set_header<K: Into<String>, V: Into<String>>(mut self, name: K, value: V) -> Self {
+        let name = name.into();
+        self.headers.retain(|(k, _)| !k.eq_ignore_ascii_case(&name));
+        self.headers.push((name, value.into()));
         self
     }
 }

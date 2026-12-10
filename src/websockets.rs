@@ -6,7 +6,8 @@ use crate::model::{
     KlineEvent, ListStatusEvent, OrderBook, OrderTradeEvent, OutboundAccountPositionEvent,
     SpotBalanceUpdateEvent, TradeEvent,
 };
-use crate::util::{get_timestamp_now, sign_hmac};
+use crate::signer::Signer;
+use crate::util::get_timestamp_now;
 use error_chain::bail;
 use url::Url;
 use serde::{Deserialize, Serialize};
@@ -139,6 +140,23 @@ pub fn user_data_stream_subscribe_request_with_filter(
     api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str,
     filter: &UserDataStreamFilter,
 ) -> String {
+    user_data_stream_subscribe_request_with_signer(
+        api_key,
+        &Signer::Hmac(secret_key.to_string()),
+        recv_window,
+        timestamp,
+        id,
+        filter,
+    )
+    .expect("HMAC signing cannot fail")
+}
+
+/// Same as [`user_data_stream_subscribe_request_with_filter`] with any [`Signer`]
+/// (HMAC, RSA or Ed25519). Fails only if the signer's key could not be parsed.
+pub fn user_data_stream_subscribe_request_with_signer(
+    api_key: &str, signer: &Signer, recv_window: u64, timestamp: u64, id: &str,
+    filter: &UserDataStreamFilter,
+) -> Result<String> {
     let filter_json = (!filter.is_empty()).then(|| filter.to_json());
     let mut params: BTreeMap<String, String> = BTreeMap::new();
     params.insert("apiKey".into(), api_key.to_string());
@@ -154,7 +172,7 @@ pub fn user_data_stream_subscribe_request_with_filter(
         .map(|(k, v)| format!("{}={}", k, v))
         .collect::<Vec<_>>()
         .join("&");
-    let signature = sign_hmac(secret_key, &payload);
+    let signature = signer.sign(&payload)?;
 
     let mut json_params = serde_json::Map::new();
     json_params.insert(
@@ -170,12 +188,12 @@ pub fn user_data_stream_subscribe_request_with_filter(
     }
     json_params.insert("signature".into(), serde_json::Value::String(signature));
 
-    serde_json::json!({
+    Ok(serde_json::json!({
         "id": id,
         "method": "userDataStream.subscribe.signature",
         "params": json_params,
     })
-    .to_string()
+    .to_string())
 }
 
 pub struct WebSockets<'a> {
@@ -250,17 +268,27 @@ impl<'a> WebSockets<'a> {
     pub fn connect_user_data_stream_with_filter(
         &mut self, api_key: &str, secret_key: &str, config: &Config, filter: &UserDataStreamFilter,
     ) -> Result<()> {
-        self.connect_wss(&config.ws_api_endpoint)?;
+        // `secret_key` is the HMAC secret or, with `Config::set_key_type`, the PEM private key
+        let signer = Signer::new(config.key_type, secret_key);
+        self.connect_user_data_stream_with_signer(api_key, &signer, config, filter)
+    }
+
+    /// Same as [`WebSockets::connect_user_data_stream_with_filter`] with an explicit
+    /// [`Signer`] (HMAC, RSA or Ed25519).
+    pub fn connect_user_data_stream_with_signer(
+        &mut self, api_key: &str, signer: &Signer, config: &Config, filter: &UserDataStreamFilter,
+    ) -> Result<()> {
         let timestamp = get_timestamp_now()?;
         let id = uuid::Uuid::new_v4().to_string();
-        let request = user_data_stream_subscribe_request_with_filter(
+        let request = user_data_stream_subscribe_request_with_signer(
             api_key,
-            secret_key,
+            signer,
             config.recv_window,
             timestamp,
             &id,
             filter,
-        );
+        )?;
+        self.connect_wss(&config.ws_api_endpoint)?;
         if let Some(ref mut socket) = self.socket {
             socket.0.write_message(Message::Text(request))?;
             return Ok(());

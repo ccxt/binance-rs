@@ -1,6 +1,6 @@
 # binance-rs: complete reference
 
-> Unofficial Rust client for the Binance Spot API and the Binance USDⓈ-M Futures API,
+> Unofficial Rust client for the Binance Spot, USDⓈ-M Futures and Portfolio Margin APIs,
 > including TradFi perpetuals (stocks, ETFs, commodities, FX). Crate name `binance`.
 > Synchronous: REST calls block (reqwest blocking client), websockets run a blocking event
 > loop (tungstenite). Every call returns `binance::errors::Result<T>`.
@@ -22,7 +22,9 @@ method. A shorter version is llm.txt. Notes for changing the crate itself are in
 10. TradFi perpetuals
 11. Websockets
 12. Limits and gotchas
-13. Method reference
+13. API keys, signing and headers
+14. Portfolio Margin
+15. Method reference
 
 ## 1. Install
 
@@ -102,8 +104,12 @@ arrives; requests that place or change orders are never retried automatically.
 
 Builder setters, each returning `Config`: `set_rest_api_endpoint`, `set_ws_endpoint`,
 `set_ws_api_endpoint`, `set_futures_rest_api_endpoint`, `set_futures_ws_endpoint`,
-`set_recv_window`. Use them for Binance.US or an API cluster such as
-`https://api1.binance.com`.
+`set_portfolio_margin_rest_api_endpoint`, `set_recv_window`, `set_key_type` (HMAC, RSA or
+Ed25519 keys, section 13), `set_header` (extra request headers, section 13) and `set_proxy`
+(REST proxy, section 13). Use the
+endpoint setters for Binance.US or an API cluster such as `https://api1.binance.com`.
+Portfolio Margin uses `https://papi.binance.com` (`Config::default()`) and the futures
+testnet host in `Config::testnet()`.
 
 ```rust
 let config = Config::demo().set_recv_window(10_000);
@@ -621,7 +627,69 @@ ws.connect(&FuturesMarket::USDM, &listen_key)?;      // goes to /private
 - TradFi: lower the leverage before the first order (`-2027` otherwise) and keep limit
   prices within 3% of the mark price.
 
-## 13. Method reference
+## 13. API keys, signing and headers
+
+Binance accepts three kinds of API keys. The key type is a `Config` setting and decides how
+the `secret_key` passed to a client is read:
+
+| `KeyType` | `secret_key` is | signature |
+| --- | --- | --- |
+| `Hmac` (default) | the API secret string | hex HMAC-SHA256 |
+| `Rsa` | PKCS#8 PEM private key (`-----BEGIN PRIVATE KEY-----`) | base64 RSASSA-PKCS1-v1_5 SHA-256 |
+| `Ed25519` | PKCS#8 PEM private key | base64 Ed25519 |
+
+```rust
+use binance::signer::KeyType;
+
+let pem = std::fs::read_to_string("ed25519-private.pem")?;
+let config = Config::default().set_key_type(KeyType::Ed25519);
+let account: Account = Binance::new_with_config(Some(key), Some(pem), &config);
+```
+
+Base64 signatures are percent-encoded in REST URLs automatically. The WebSocket API user
+data stream subscription honors the same setting (`ws.connect_user_data_stream(key, pem,
+&config)`), or takes a `binance::signer::Signer` directly through
+`connect_user_data_stream_with_signer`. A key that fails to parse does not fail client
+construction; the first signed call returns the parse error.
+
+Extra HTTP headers, for example `X-MBX-TIME-UNIT: MICROSECOND` for microsecond timestamps,
+are added with `Config::set_header(name, value)` and sent with every REST request of every
+client built from that `Config`. Setting a header twice replaces the first value.
+
+`Config::set_proxy("http://user:pass@host:8080")` (or `socks5://...`) routes REST requests
+through a proxy; without it reqwest honors `HTTP_PROXY`/`HTTPS_PROXY`. Websocket connections
+do not use the proxy. Examples: examples/binance-rsa-keys.rs, examples/binance-Ed25519-keys.rs,
+examples/custom-headers-request.rs, examples/binance-proxy.rs.
+
+## 14. Portfolio Margin
+
+`binance::portfolio_margin::account::PortfolioMargin` (`papi.binance.com`) is one account
+trading USDⓈ-M futures (`um_*` methods), COIN-M futures (`cm_*`) and cross margin
+(`margin_*`) against a shared collateral pool. Build it like any other client:
+`let pm: PortfolioMargin = Binance::new(Some(key), Some(secret));`.
+
+- UM and CM orders take the futures `CustomOrderRequest`. `LIMIT`/`MARKET` go through
+  `um_order` / `cm_order`; conditional types (`STOP`, `STOP_MARKET`, `TAKE_PROFIT`,
+  `TAKE_PROFIT_MARKET`, `TRAILING_STOP_MARKET`) through `um_algo_order` (Algo service,
+  `AlgoOrder` response) or `cm_conditional_order` (`strategyType`, `ConditionalOrder`
+  response). The wrong method refuses the request locally.
+- Margin orders take `MarginOrderRequest` (spot order types) with an optional
+  `SideEffectType` (`NO_SIDE_EFFECT`, `MARGIN_BUY`, `AUTO_REPAY`, `AUTO_BORROW_REPAY`);
+  margin OCOs take `MarginOcoRequest`.
+- Funding: `margin_borrow`, `margin_repay`, `margin_max_borrowable`, `margin_max_withdraw`,
+  `bnb_transfer`, `fund_auto_collection`, `fund_collection_by_asset`,
+  `change_auto_repay_futures_status`, `repay_futures_negative_balance`.
+- Account: `account_information` (`uni_mmr`, `account_equity`, `account_status`),
+  `account_balance` / `asset_balance`, `um_account`, `cm_account`, `um_position_risk`,
+  `cm_position_risk`, leverage and position mode setters, trades, income, commission rate,
+  leverage brackets, order rate limits.
+- User data stream: `start_user_data_stream` returns a listen key for
+  `wss://fstream.binance.com/pm/ws/<listenKey>`.
+
+Client order ids get the futures broker prefix on UM/CM orders and the spot prefix on margin
+orders, like the standalone clients. Demo Trading does not offer Portfolio Margin.
+
+## 15. Method reference
 
 Every public method, grouped by struct. `S`, `F`, `L`, ... are generic parameters: `S` is
 usually `Into<String>`, optional ones `Into<Option<T>>`. All methods take `&self`.
@@ -1066,3 +1134,147 @@ USD-M futures: websocket streams. Source: src/futures/websockets.rs
 - `disconnect() -> Result<()>`
 - `handle_msg(msg: &str) -> Result<()>`
 - `event_loop(running: &AtomicBool) -> Result<()>`
+
+### binance::signer
+
+Request signing with HMAC-SHA256, RSA or Ed25519 keys. Source: src/signer.rs
+
+- `new(key_type: KeyType, secret_key: &str) -> Signer`
+  Build a signer from the key material. Parsing errors are deferred to the first
+- `key_type() -> Option<KeyType>`
+- `sign(payload: &str) -> Result<String>`
+  Sign `payload` and return the `signature` parameter value: hex for HMAC, base64 for
+
+### binance::portfolio_margin::account::PortfolioMargin
+
+Portfolio Margin: account, USDⓈ-M (`um_*`), COIN-M (`cm_*`) and margin (`margin_*`) orders (signed). Source: src/portfolio_margin/account.rs
+
+- `new(symbol: S, side: OrderSide, order_type: SpotOrderType) -> Self`
+- `ping() -> Result<String>`
+  Test connectivity (`GET /papi/v1/ping`).
+- `account_information() -> Result<AccountInformation>`
+  Account information (`GET /papi/v1/account`): equity, margin levels and status.
+- `account_balance() -> Result<Vec<Balance>>`
+  Balances of every asset (`GET /papi/v1/balance`).
+- `asset_balance(asset: S) -> Result<Balance>`
+  Balance of one asset (`GET /papi/v1/balance?asset=`).
+- `um_account() -> Result<PmFuturesAccount>`
+  USDⓈ-M account details (`GET /papi/v1/um/account`).
+- `cm_account() -> Result<PmFuturesAccount>`
+  COIN-M account details (`GET /papi/v1/cm/account`).
+- `change_um_leverage(symbol: S, leverage: u16) -> Result<ChangeLeverageResponse>`
+  Change USDⓈ-M initial leverage (`POST /papi/v1/um/leverage`).
+- `change_cm_leverage(symbol: S, leverage: u16) -> Result<ChangeLeverageResponse>`
+  Change COIN-M initial leverage (`POST /papi/v1/cm/leverage`).
+- `um_position_mode() -> Result<PositionMode>`
+  Current USDⓈ-M position mode (`GET /papi/v1/um/positionSide/dual`).
+- `change_um_position_mode(dual_side_position: bool) -> Result<CodeMsg>`
+  Switch USDⓈ-M between One-way (`false`) and Hedge (`true`) mode
+- `um_user_trades(symbol: S, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<Trade>>`
+  USDⓈ-M trade history (`GET /papi/v1/um/userTrades`).
+- `cm_user_trades(symbol: S, pair: P, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<Trade>>`
+  COIN-M trade history (`GET /papi/v1/cm/userTrades`), by symbol or `pair`.
+- `um_income(req: IncomeRequest) -> Result<Vec<Income>>`
+  USDⓈ-M income history (`GET /papi/v1/um/income`).
+- `um_commission_rate(symbol: S) -> Result<CommissionRate>`
+  USDⓈ-M commission rate (`GET /papi/v1/um/commissionRate`).
+- `margin_max_borrowable(asset: S) -> Result<MaxBorrowable>`
+  Maximum amount of `asset` that can be borrowed (`GET /papi/v1/margin/maxBorrowable`).
+- `margin_max_withdraw(asset: S) -> Result<MaxWithdraw>`
+  Maximum amount of `asset` that can be transferred out (`GET /papi/v1/margin/maxWithdraw`).
+- `margin_borrow(asset: S, amount: f64) -> Result<TransactionId>`
+  Borrow for margin (`POST /papi/v1/marginLoan`).
+- `margin_repay(asset: S, amount: f64) -> Result<TransactionId>`
+  Repay a margin loan (`POST /papi/v1/repayLoan`).
+- `bnb_transfer(amount: f64, side: BnbTransferSide) -> Result<TransactionId>`
+  Move BNB between the UM futures and margin wallets (`POST /papi/v1/bnb-transfer`).
+- `fund_auto_collection() -> Result<Message>`
+  Transfer all assets from the futures wallets to the margin wallet
+- `fund_collection_by_asset(asset: S) -> Result<Message>`
+  Transfer one asset from the futures wallets to the margin wallet
+- `auto_repay_futures_status() -> Result<AutoRepayStatus>`
+  Whether futures negative balances are repaid automatically
+- `change_auto_repay_futures_status(auto_repay: bool) -> Result<Message>`
+  Toggle automatic repayment of futures negative balances
+- `repay_futures_negative_balance() -> Result<Message>`
+  Repay the futures negative balance now (`POST /papi/v1/repay-futures-negative-balance`).
+- `order_rate_limits() -> Result<Vec<OrderRateLimit>>`
+  Order rate limits of the account (`GET /papi/v1/rateLimit/order`).
+- `start_user_data_stream() -> Result<UserDataStream>`
+  Start a user data stream (`POST /papi/v1/listenKey`). Connect it at
+- `keep_alive_user_data_stream(listen_key: &str) -> Result<Success>`
+  Keep a user data stream alive (`PUT /papi/v1/listenKey`).
+- `close_user_data_stream(listen_key: &str) -> Result<Success>`
+  Close a user data stream (`DELETE /papi/v1/listenKey`).
+- `um_order(req: CustomOrderRequest) -> Result<FuturesOrder>`
+  Place a USDⓈ-M `LIMIT` or `MARKET` order (`POST /papi/v1/um/order`). Conditional
+- `um_order_with_params(req: CustomOrderRequest, params: BTreeMap<String, String>) -> Result<FuturesOrder>`
+  Same as [`PortfolioMargin::um_order`] with extra raw request parameters.
+- `modify_um_order(req: ModifyOrderRequest) -> Result<FuturesOrder>`
+  Modify an open USDⓈ-M `LIMIT` order (`PUT /papi/v1/um/order`).
+- `cancel_um_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Cancel a USDⓈ-M order (`DELETE /papi/v1/um/order`) by id or client order id.
+- `cancel_all_um_open_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open USDⓈ-M orders of a symbol (`DELETE /papi/v1/um/allOpenOrders`).
+- `um_order_status(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Query a USDⓈ-M order (`GET /papi/v1/um/order`).
+- `um_open_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Query an open USDⓈ-M order (`GET /papi/v1/um/openOrder`).
+- `um_all_orders(symbol: S, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<FuturesOrder>>`
+  All USDⓈ-M orders of a symbol (`GET /papi/v1/um/allOrders`).
+- `um_force_orders(symbol: S, auto_close_type: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ForceOrder>>`
+  The account's USDⓈ-M liquidation orders (`GET /papi/v1/um/forceOrders`).
+- `um_algo_order(req: CustomOrderRequest) -> Result<AlgoOrder>`
+  Place a USDⓈ-M conditional order (`POST /papi/v1/um/algo/order`).
+- `cancel_um_algo_order(algo_id: A, client_algo_id: C) -> Result<AlgoCancelResponse>`
+  Cancel a USDⓈ-M conditional order (`DELETE /papi/v1/um/algo/order`).
+- `cancel_all_um_algo_open_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open USDⓈ-M conditional orders of a symbol
+- `um_algo_order_status(algo_id: A, client_algo_id: C) -> Result<AlgoOrder>`
+  Query a USDⓈ-M conditional order (`GET /papi/v1/um/algo/algoOrder`).
+- `um_all_algo_orders(symbol: S, algo_id: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<AlgoOrder>>`
+  USDⓈ-M conditional order history (`GET /papi/v1/um/algo/allAlgoOrders`).
+- `cm_order(req: CustomOrderRequest) -> Result<FuturesOrder>`
+  Place a COIN-M `LIMIT` or `MARKET` order (`POST /papi/v1/cm/order`). Conditional
+- `cancel_cm_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Cancel a COIN-M order (`DELETE /papi/v1/cm/order`).
+- `cancel_all_cm_open_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open COIN-M orders of a symbol (`DELETE /papi/v1/cm/allOpenOrders`).
+- `cm_order_status(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Query a COIN-M order (`GET /papi/v1/cm/order`).
+- `cm_all_orders(symbol: S, pair: P, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<FuturesOrder>>`
+  All COIN-M orders (`GET /papi/v1/cm/allOrders`), by symbol or `pair`.
+- `cm_force_orders(symbol: S, auto_close_type: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ForceOrder>>`
+  The account's COIN-M liquidation orders (`GET /papi/v1/cm/forceOrders`).
+- `cm_conditional_order(req: CustomOrderRequest) -> Result<ConditionalOrder>`
+  Place a COIN-M conditional order (`POST /papi/v1/cm/conditional/order`).
+- `cancel_cm_conditional_order(symbol: S, strategy_id: I, new_client_strategy_id: C) -> Result<ConditionalOrder>`
+  Cancel a COIN-M conditional order (`DELETE /papi/v1/cm/conditional/order`).
+- `cancel_all_cm_open_conditional_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open COIN-M conditional orders of a symbol
+- `cm_conditional_order_history(symbol: S, strategy_id: I, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ConditionalOrder>>`
+  COIN-M conditional order history (`GET /papi/v1/cm/conditional/orderHistory`).
+- `margin_order(req: MarginOrderRequest) -> Result<MarginOrder>`
+  Place a margin order (`POST /papi/v1/margin/order`).
+- `cancel_margin_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<MarginOrder>`
+  Cancel a margin order (`DELETE /papi/v1/margin/order`).
+- `cancel_all_margin_open_orders(symbol: S) -> Result<Vec<serde_json::Value>>`
+  Cancel all open margin orders of a symbol (`DELETE /papi/v1/margin/allOpenOrders`).
+- `margin_order_status(symbol: S, order_id: O, orig_client_order_id: C) -> Result<MarginOrder>`
+  Query a margin order (`GET /papi/v1/margin/order`).
+- `margin_all_orders(symbol: S, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<MarginOrder>>`
+  All margin orders of a symbol (`GET /papi/v1/margin/allOrders`).
+- `margin_oco_order(req: MarginOcoRequest) -> Result<MarginOco>`
+  Place a margin OCO (`POST /papi/v1/margin/order/oco`).
+- `cancel_margin_oco(symbol: S, order_list_id: O, list_client_order_id: C) -> Result<MarginOco>`
+  Cancel a margin OCO (`DELETE /papi/v1/margin/orderList`).
+- `margin_oco_status(order_list_id: O, orig_client_order_id: C) -> Result<MarginOco>`
+  Query a margin OCO (`GET /papi/v1/margin/orderList`).
+- `margin_open_ocos() -> Result<Vec<MarginOco>>`
+  Open margin OCOs (`GET /papi/v1/margin/openOrderList`).
+- `margin_all_ocos(from_id: F, start_time: T1, end_time: T2, limit: L) -> Result<Vec<MarginOco>>`
+  All margin OCOs (`GET /papi/v1/margin/allOrderList`).
+- `margin_my_trades(symbol: S, order_id: O, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<MarginTrade>>`
+  Margin trade history (`GET /papi/v1/margin/myTrades`).
+- `margin_force_orders(start_time: T1, end_time: T2, current: C, size: S) -> Result<serde_json::Value>`
+  The account's margin liquidation orders (`GET /papi/v1/margin/forceOrders`).

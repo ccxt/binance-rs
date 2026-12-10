@@ -27,9 +27,10 @@ examples read `BINANCE_APIKEY` and `BINANCE_SECRET` from the environment.
 
 | Path | What it holds |
 | --- | --- |
-| [src/api.rs](src/api.rs) | `API` route enums (`Spot`, `Sapi`, `Futures`) mapped to URL paths, and the `Binance` trait that builds every client |
-| [src/config.rs](src/config.rs) | `Config`: REST and websocket base URLs, `recv_window`; `Config::default()`, `testnet()`, `demo()` |
-| [src/client.rs](src/client.rs) | `Client`: blocking `reqwest` wrapper, HMAC signing, error mapping. Private module |
+| [src/api.rs](src/api.rs) | `API` route enums (`Spot`, `Sapi`, `Futures`, `Papi`) mapped to URL paths, and the `Binance` trait that builds every client |
+| [src/config.rs](src/config.rs) | `Config`: REST and websocket base URLs, `recv_window`, `key_type`, extra `headers`, `proxy`; `Config::default()`, `testnet()`, `demo()` |
+| [src/client.rs](src/client.rs) | `Client`: blocking `reqwest` wrapper, signing through `Signer`, custom headers, error mapping. Private module |
+| [src/signer.rs](src/signer.rs) | `Signer` and `KeyType`: HMAC-SHA256 (hex), RSA and Ed25519 (base64) request signing from PKCS#8 PEM keys |
 | [src/util.rs](src/util.rs) | query string building, percent-encoding, `build_signed_request`, HMAC, client order ids |
 | [src/errors.rs](src/errors.rs) | `error_chain` error type; `ErrorKind::BinanceError` carries Binance's `code` and `msg` |
 | [src/general.rs](src/general.rs), [src/market.rs](src/market.rs), [src/account.rs](src/account.rs) | Spot: `General`, `Market`, `Account` |
@@ -37,6 +38,7 @@ examples read `BINANCE_APIKEY` and `BINANCE_SECRET` from the environment.
 | [src/websockets.rs](src/websockets.rs) | Spot streams and the WebSocket API user data stream |
 | [src/savings.rs](src/savings.rs) | a few signed `/sapi` wallet endpoints |
 | [src/futures/](src/futures/) | the same split for USDⓈ-M futures: `general`, `market`, `account`, `model`, `websockets`, `userstream` |
+| [src/portfolio_margin/](src/portfolio_margin/) | Portfolio Margin (`papi.binance.com`): `account` (UM, CM and margin orders, funding) and `model` |
 | [tests/](tests/) | `mockito` tests, bodies in [tests/mocks/](tests/mocks/) or inline |
 | [examples/](examples/) | runnable examples; `binance_demo_trading` is the live end-to-end check |
 

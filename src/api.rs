@@ -1,13 +1,15 @@
 use crate::account::Account;
 use crate::client::Client;
 use crate::config::{
-    Config, FUTURES_MAINNET, FUTURES_TESTNET, FUTURES_WS_MAINNET, FUTURES_WS_TESTNET, SPOT_MAINNET,
-    SPOT_TESTNET, SPOT_WS_MAINNET, SPOT_WS_TESTNET,
+    Config, FUTURES_MAINNET, FUTURES_TESTNET, FUTURES_WS_MAINNET, FUTURES_WS_TESTNET,
+    PORTFOLIO_MARGIN_MAINNET, PORTFOLIO_MARGIN_TESTNET, SPOT_MAINNET, SPOT_TESTNET,
+    SPOT_WS_MAINNET, SPOT_WS_TESTNET,
 };
 use crate::futures::account::FuturesAccount;
 use crate::futures::general::FuturesGeneral;
 use crate::futures::market::FuturesMarket;
 use crate::futures::userstream::FuturesUserStream;
+use crate::portfolio_margin::account::PortfolioMargin;
 use crate::general::General;
 use crate::market::Market;
 use crate::userstream::UserStream;
@@ -18,6 +20,69 @@ pub enum API {
     Spot(Spot),
     Savings(Sapi),
     Futures(Futures),
+    PortfolioMargin(Papi),
+}
+
+/// Portfolio Margin endpoints (`/papi/v1`)
+pub enum Papi {
+    Ping,
+    Account,
+    Balance,
+    UmAccount,
+    CmAccount,
+    UmPositionRisk,
+    CmPositionRisk,
+    UmLeverage,
+    CmLeverage,
+    UmPositionSide,
+    UmUserTrades,
+    CmUserTrades,
+    UmIncome,
+    UmCommissionRate,
+    UmLeverageBracket,
+    MarginMaxBorrowable,
+    MarginMaxWithdraw,
+    MarginLoan,
+    RepayLoan,
+    BnbTransfer,
+    AutoCollection,
+    AssetCollection,
+    RepayFuturesSwitch,
+    RepayFuturesNegativeBalance,
+    RateLimitOrder,
+    ListenKey,
+    UmOrder,
+    UmOpenOrder,
+    UmOpenOrders,
+    UmAllOrders,
+    UmAllOpenOrders,
+    UmForceOrders,
+    UmAlgoOrder,
+    UmAlgoAlgoOrder,
+    UmAlgoOpenAlgoOrders,
+    UmAlgoAllAlgoOrders,
+    UmAlgoAllOpenOrders,
+    CmOrder,
+    CmOpenOrder,
+    CmOpenOrders,
+    CmAllOrders,
+    CmAllOpenOrders,
+    CmForceOrders,
+    CmConditionalOrder,
+    CmConditionalOpenOrder,
+    CmConditionalOpenOrders,
+    CmConditionalOrderHistory,
+    CmConditionalAllOpenOrders,
+    MarginOrder,
+    MarginOpenOrders,
+    MarginAllOrders,
+    MarginAllOpenOrders,
+    MarginOrderOco,
+    MarginOrderList,
+    MarginAllOrderList,
+    MarginOpenOrderList,
+    MarginMyTrades,
+    MarginForceOrders,
 }
 
 /// Endpoint for production and test orders.
@@ -238,6 +303,66 @@ impl From<API> for String {
                 Sapi::DepositAddress => "/sapi/v1/capital/deposit/address",
                 Sapi::SpotFuturesTransfer => "/sapi/v1/futures/transfer",
             },
+            API::PortfolioMargin(route) => match route {
+                Papi::Ping => "/papi/v1/ping",
+                Papi::Account => "/papi/v1/account",
+                Papi::Balance => "/papi/v1/balance",
+                Papi::UmAccount => "/papi/v1/um/account",
+                Papi::CmAccount => "/papi/v1/cm/account",
+                Papi::UmPositionRisk => "/papi/v1/um/positionRisk",
+                Papi::CmPositionRisk => "/papi/v1/cm/positionRisk",
+                Papi::UmLeverage => "/papi/v1/um/leverage",
+                Papi::CmLeverage => "/papi/v1/cm/leverage",
+                Papi::UmPositionSide => "/papi/v1/um/positionSide/dual",
+                Papi::UmUserTrades => "/papi/v1/um/userTrades",
+                Papi::CmUserTrades => "/papi/v1/cm/userTrades",
+                Papi::UmIncome => "/papi/v1/um/income",
+                Papi::UmCommissionRate => "/papi/v1/um/commissionRate",
+                Papi::UmLeverageBracket => "/papi/v1/um/leverageBracket",
+                Papi::MarginMaxBorrowable => "/papi/v1/margin/maxBorrowable",
+                Papi::MarginMaxWithdraw => "/papi/v1/margin/maxWithdraw",
+                Papi::MarginLoan => "/papi/v1/marginLoan",
+                Papi::RepayLoan => "/papi/v1/repayLoan",
+                Papi::BnbTransfer => "/papi/v1/bnb-transfer",
+                Papi::AutoCollection => "/papi/v1/auto-collection",
+                Papi::AssetCollection => "/papi/v1/asset-collection",
+                Papi::RepayFuturesSwitch => "/papi/v1/repay-futures-switch",
+                Papi::RepayFuturesNegativeBalance => "/papi/v1/repay-futures-negative-balance",
+                Papi::RateLimitOrder => "/papi/v1/rateLimit/order",
+                Papi::ListenKey => "/papi/v1/listenKey",
+                Papi::UmOrder => "/papi/v1/um/order",
+                Papi::UmOpenOrder => "/papi/v1/um/openOrder",
+                Papi::UmOpenOrders => "/papi/v1/um/openOrders",
+                Papi::UmAllOrders => "/papi/v1/um/allOrders",
+                Papi::UmAllOpenOrders => "/papi/v1/um/allOpenOrders",
+                Papi::UmForceOrders => "/papi/v1/um/forceOrders",
+                Papi::UmAlgoOrder => "/papi/v1/um/algo/order",
+                Papi::UmAlgoAlgoOrder => "/papi/v1/um/algo/algoOrder",
+                Papi::UmAlgoOpenAlgoOrders => "/papi/v1/um/algo/openAlgoOrders",
+                Papi::UmAlgoAllAlgoOrders => "/papi/v1/um/algo/allAlgoOrders",
+                Papi::UmAlgoAllOpenOrders => "/papi/v1/um/algo/allOpenOrders",
+                Papi::CmOrder => "/papi/v1/cm/order",
+                Papi::CmOpenOrder => "/papi/v1/cm/openOrder",
+                Papi::CmOpenOrders => "/papi/v1/cm/openOrders",
+                Papi::CmAllOrders => "/papi/v1/cm/allOrders",
+                Papi::CmAllOpenOrders => "/papi/v1/cm/allOpenOrders",
+                Papi::CmForceOrders => "/papi/v1/cm/forceOrders",
+                Papi::CmConditionalOrder => "/papi/v1/cm/conditional/order",
+                Papi::CmConditionalOpenOrder => "/papi/v1/cm/conditional/openOrder",
+                Papi::CmConditionalOpenOrders => "/papi/v1/cm/conditional/openOrders",
+                Papi::CmConditionalOrderHistory => "/papi/v1/cm/conditional/orderHistory",
+                Papi::CmConditionalAllOpenOrders => "/papi/v1/cm/conditional/allOpenOrders",
+                Papi::MarginOrder => "/papi/v1/margin/order",
+                Papi::MarginOpenOrders => "/papi/v1/margin/openOrders",
+                Papi::MarginAllOrders => "/papi/v1/margin/allOrders",
+                Papi::MarginAllOpenOrders => "/papi/v1/margin/allOpenOrders",
+                Papi::MarginOrderOco => "/papi/v1/margin/order/oco",
+                Papi::MarginOrderList => "/papi/v1/margin/orderList",
+                Papi::MarginAllOrderList => "/papi/v1/margin/allOrderList",
+                Papi::MarginOpenOrderList => "/papi/v1/margin/openOrderList",
+                Papi::MarginMyTrades => "/papi/v1/margin/myTrades",
+                Papi::MarginForceOrders => "/papi/v1/margin/forceOrders",
+            },
             API::Futures(route) => match route {
                 Futures::Ping => "/fapi/v1/ping",
                 Futures::Time => "/fapi/v1/time",
@@ -347,7 +472,8 @@ impl Binance for General {
         api_key: Option<String>, secret_key: Option<String>, config: &Config,
     ) -> General {
         General {
-            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone()),
+            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone())
+                .with_config(config),
         }
     }
 
@@ -373,7 +499,8 @@ impl Binance for Account {
         api_key: Option<String>, secret_key: Option<String>, config: &Config,
     ) -> Account {
         Account {
-            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone()),
+            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone())
+                .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -400,7 +527,8 @@ impl Binance for Savings {
         api_key: Option<String>, secret_key: Option<String>, config: &Config,
     ) -> Self {
         Self {
-            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone()),
+            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone())
+                .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -427,7 +555,8 @@ impl Binance for Market {
         api_key: Option<String>, secret_key: Option<String>, config: &Config,
     ) -> Market {
         Market {
-            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone()),
+            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone())
+                .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -454,7 +583,8 @@ impl Binance for UserStream {
         api_key: Option<String>, secret_key: Option<String>, config: &Config,
     ) -> UserStream {
         UserStream {
-            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone()),
+            client: Client::new(api_key, secret_key, config.rest_api_endpoint.clone())
+                .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -489,7 +619,8 @@ impl Binance for FuturesGeneral {
                 api_key,
                 secret_key,
                 config.futures_rest_api_endpoint.clone(),
-            ),
+            )
+            .with_config(config),
         }
     }
 
@@ -519,7 +650,8 @@ impl Binance for FuturesMarket {
                 api_key,
                 secret_key,
                 config.futures_rest_api_endpoint.clone(),
-            ),
+            )
+            .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -550,7 +682,8 @@ impl Binance for FuturesAccount {
                 api_key,
                 secret_key,
                 config.futures_rest_api_endpoint.clone(),
-            ),
+            )
+            .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -581,7 +714,8 @@ impl Binance for FuturesUserStream {
                 api_key,
                 secret_key,
                 config.futures_rest_api_endpoint.clone(),
-            ),
+            )
+            .with_config(config),
             recv_window: config.recv_window,
         }
     }
@@ -595,6 +729,42 @@ impl Binance for FuturesUserStream {
             self.client.set_host(FUTURES_WS_TESTNET.into());
         } else {
             self.client.set_host(FUTURES_WS_MAINNET.into());
+        }
+    }
+}
+
+// *****************************************************
+//              Binance Portfolio Margin API
+// *****************************************************
+
+impl Binance for PortfolioMargin {
+    fn new(api_key: Option<String>, secret_key: Option<String>) -> Self {
+        Self::new_with_config(api_key, secret_key, &Config::default())
+    }
+
+    fn new_with_config(
+        api_key: Option<String>, secret_key: Option<String>, config: &Config,
+    ) -> Self {
+        Self {
+            client: Client::new(
+                api_key,
+                secret_key,
+                config.portfolio_margin_rest_api_endpoint.clone(),
+            )
+            .with_config(config),
+            recv_window: config.recv_window,
+        }
+    }
+
+    fn set_verbose(&mut self, verbose: bool) {
+        self.client.set_verbose(verbose);
+    }
+
+    fn set_testnet(&mut self, testnet: bool) {
+        if testnet {
+            self.client.set_host(PORTFOLIO_MARGIN_TESTNET.into());
+        } else {
+            self.client.set_host(PORTFOLIO_MARGIN_MAINNET.into());
         }
     }
 }
