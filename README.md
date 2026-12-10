@@ -22,6 +22,11 @@ Working with an AI coding assistant? See [llm.txt](./llm.txt) (short) and [llm-f
 
   <https://t.me/binance_api_english>
 
+## Binance Account
+
+Don't have a Binance account yet? Sign up with this referral link to support the library:
+<https://accounts.binance.com/register?ref=CCXTCOM>
+
 ## Usage
 
 Add this to your Cargo.toml
