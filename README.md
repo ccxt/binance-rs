@@ -1,5 +1,11 @@
 # binance-rs
 
+[![Crates.io](https://img.shields.io/crates/v/binance.svg)](https://crates.io/crates/binance)
+[![Build Status](https://travis-ci.org/wisespace-io/binance-rs.png?branch=master)](https://travis-ci.org/wisespace-io/binance-rs)
+[![CI](https://github.com/wisespace-io/binance-rs/workflows/Rust/badge.svg)](https://github.com/wisespace-io/binance-rs/actions?query=workflow%3ARust)
+[![MIT licensed](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE-MIT)
+[![Apache-2.0 licensed](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE-APACHE)
+
 A Rust SDK for the [Binance](https://accounts.binance.com/register?ref=CCXTCOM) API.
 
 Unofficial Rust Library for the [Binance Spot API](https://developers.binance.com/docs/binance-spot-api-docs) and the [Binance USDⓈ-M Futures API](https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info).
@@ -21,11 +27,6 @@ Unofficial Rust Library for the [Binance Spot API](https://developers.binance.co
 
 Working with an AI coding assistant? See [llm.txt](./llm.txt) (short) and [llm-full.txt](./llm-full.txt) (complete reference).
 
-[![Crates.io](https://img.shields.io/crates/v/binance.svg)](https://crates.io/crates/binance)
-[![Build Status](https://travis-ci.org/wisespace-io/binance-rs.png?branch=master)](https://travis-ci.org/wisespace-io/binance-rs)
-[![CI](https://github.com/wisespace-io/binance-rs/workflows/Rust/badge.svg)](https://github.com/wisespace-io/binance-rs/actions?query=workflow%3ARust)
-[![MIT licensed](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE-MIT)
-[![Apache-2.0 licensed](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE-APACHE)
 
 [Documentation on docs.rs](https://docs.rs/crate/binance/)
 
@@ -35,8 +36,8 @@ Working with an AI coding assistant? See [llm.txt](./llm.txt) (short) and [llm-f
 
 ## Binance Account
 
-Don't have a Binance account yet? Sign up with this referral link to support the library:
-<https://accounts.binance.com/register?ref=CCXTCOM>
+Don't have a Binance account yet? Sign up with this referral
+[link](https://accounts.binance.com/register?ref=CCXTCOM) to support the library.
 
 ## Usage
 
@@ -54,23 +55,32 @@ rustup install stable
 ```
 
 ### Table of Contents  
-- [MARKET DATA](#market-data)
-- [ACCOUNT DATA](#account-data)
-- [ERROR HANDLING](#error-handling)
-- [TESTNET AND API CLUSTERS](#testnet-and-api-clusters)
-- [DEMO TRADING](#demo-trading)
-- [API KEYS AND HEADERS](#api-keys-and-headers)
-- [ORDER LISTS AND SMART ORDER ROUTING](#order-lists-and-smart-order-routing)
-- [FUTURES](#futures)
-- [TRADFI PERPETUALS](#tradfi-perpetuals)
-- [PORTFOLIO MARGIN](#portfolio-margin)
-- [USER STREAM CONFIGURATION](#user-stream-configuration)
-- [WEBSOCKETS](#websockets)
-  - [USER STREAM](#user-stream)
-  - [TRADES](#trades)
-  - [KLINE](#kline)
-  - [MULTIPLE STREAMS](#multiple-streams)
-- [SUPPORTED METHODS](#supported-methods)
+- [binance-rs](#binance-rs)
+  - [Features](#features)
+  - [Binance API Telegram](#binance-api-telegram)
+  - [Binance Account](#binance-account)
+  - [Usage](#usage)
+  - [Rust \>= 1.89.0](#rust--1890)
+    - [Table of Contents](#table-of-contents)
+    - [MARKET DATA](#market-data)
+    - [ACCOUNT DATA](#account-data)
+    - [ERROR HANDLING](#error-handling)
+    - [TESTNET AND API CLUSTERS](#testnet-and-api-clusters)
+    - [DEMO TRADING](#demo-trading)
+    - [API KEYS AND HEADERS](#api-keys-and-headers)
+    - [ORDER LISTS AND SMART ORDER ROUTING](#order-lists-and-smart-order-routing)
+    - [FUTURES](#futures)
+    - [TRADFI PERPETUALS](#tradfi-perpetuals)
+    - [PORTFOLIO MARGIN](#portfolio-margin)
+    - [USER STREAM CONFIGURATION](#user-stream-configuration)
+      - [USER STREAM](#user-stream)
+      - [TRADES](#trades)
+      - [KLINE](#kline)
+      - [MULTIPLE STREAMS](#multiple-streams)
+    - [Supported Methods](#supported-methods)
+      - [Spot](#spot)
+      - [USDⓈ-M Futures](#usd-m-futures)
+      - [Portfolio Margin](#portfolio-margin-1)
 
 ### MARKET DATA
 
@@ -667,10 +677,6 @@ fn main() {
 }
 
 ```
-
-### Other Exchanges
-
-If you use [Bitfinex](https://www.bitfinex.com/) check out my [Rust library for bitfinex API](https://github.com/wisespace-io/bitfinex-rs)
 
 ### Supported Methods
 
