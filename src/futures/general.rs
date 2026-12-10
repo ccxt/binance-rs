@@ -15,6 +15,7 @@ pub struct FuturesGeneral {
 
 impl FuturesGeneral {
     // Test connectivity
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data#test-connectivity>
     pub fn ping(&self) -> Result<String> {
         self.client
             .get::<Empty>(API::Futures(Futures::Ping), None)?;
@@ -34,17 +35,20 @@ impl FuturesGeneral {
     }
 
     // Check server time
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data#check-server-time>
     pub fn get_server_time(&self) -> Result<ServerTime> {
         self.client.get(API::Futures(Futures::Time), None)
     }
 
     // Obtain exchange information
     // - Current exchange trading rules and symbol information
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data#exchange-information>
     pub fn exchange_info(&self) -> Result<ExchangeInformation> {
         self.client.get(API::Futures(Futures::ExchangeInfo), None)
     }
 
     // Get Symbol information
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data#exchange-information>
     pub fn get_symbol_info<S>(&self, symbol: S) -> Result<Symbol>
     where
         S: Into<String>,

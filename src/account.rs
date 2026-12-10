@@ -140,6 +140,14 @@ pub struct OrderListLeg {
     pub iceberg_qty: Option<f64>,
     pub strategy_id: Option<u64>,
     pub strategy_type: Option<u64>,
+    /// `PRIMARY_PEG` or `MARKET_PEG`, see the Pegged Orders FAQ
+    pub peg_price_type: Option<String>,
+    /// `PRICE_LEVEL`
+    pub peg_offset_type: Option<String>,
+    /// Price level to peg to (max 100)
+    pub peg_offset_value: Option<u32>,
+    /// Maximum quote asset notional the leg may consume; `BUY` side only
+    pub quote_notional_limit: Option<f64>,
 }
 
 impl OrderListLeg {
@@ -167,9 +175,12 @@ impl OrderListLeg {
         if let Some(tif) = &self.time_in_force {
             params.insert(format!("{}TimeInForce", prefix), tif.to_string());
         }
-        if let Some(id) = &self.client_order_id {
-            params.insert(format!("{}ClientOrderId", prefix), id.clone());
-        }
+        // Every order of a list carries a client order id with the broker prefix, like
+        // single orders do through `build_order`.
+        params.insert(
+            format!("{}ClientOrderId", prefix),
+            self.client_order_id.clone().unwrap_or_else(uuid_spot),
+        );
         if let Some(iq) = self.iceberg_qty {
             params.insert(format!("{}IcebergQty", prefix), iq.to_string());
         }
@@ -178,6 +189,18 @@ impl OrderListLeg {
         }
         if let Some(st) = self.strategy_type {
             params.insert(format!("{}StrategyType", prefix), st.to_string());
+        }
+        if let Some(t) = &self.peg_price_type {
+            params.insert(format!("{}PegPriceType", prefix), t.clone());
+        }
+        if let Some(t) = &self.peg_offset_type {
+            params.insert(format!("{}PegOffsetType", prefix), t.clone());
+        }
+        if let Some(v) = self.peg_offset_value {
+            params.insert(format!("{}PegOffsetValue", prefix), v.to_string());
+        }
+        if let Some(l) = self.quote_notional_limit {
+            params.insert(format!("{}QuoteNotionalLimit", prefix), l.to_string());
         }
     }
 }
@@ -224,6 +247,76 @@ pub struct OtocoOrderListRequest {
     pub list_client_order_id: Option<String>,
     pub new_order_resp_type: Option<String>,
     pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+/// `POST /api/v3/orderList/opo` request (one-pays-the-other): like an OTO, but the
+/// `pending` order is funded by the proceeds of the `working` order (`LIMIT` or
+/// `LIMIT_MAKER`), so `pending.quantity` must be left unset.
+#[derive(Debug, Clone)]
+pub struct OpoOrderListRequest {
+    pub symbol: String,
+    pub working: OrderListLeg,
+    pub pending: OrderListLeg,
+    pub list_client_order_id: Option<String>,
+    pub new_order_resp_type: Option<String>,
+    pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+/// `POST /api/v3/orderList/opoco` request: once the `working` order fills, its proceeds
+/// fund an OCO made of `pending_above` and `pending_below`. `pending_side` applies to both
+/// pending legs, whose quantities must be left unset.
+#[derive(Debug, Clone)]
+pub struct OpocoOrderListRequest {
+    pub symbol: String,
+    pub working: OrderListLeg,
+    pub pending_side: OrderSide,
+    pub pending_above: OrderListLeg,
+    pub pending_below: OrderListLeg,
+    pub list_client_order_id: Option<String>,
+    pub new_order_resp_type: Option<String>,
+    pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+/// `POST /api/v3/sor/order` request. Smart Order Routing only supports `LIMIT` and
+/// `MARKET` orders and does not accept `quoteOrderQty`.
+#[derive(Debug, Clone)]
+pub struct SorOrderRequest {
+    pub symbol: String,
+    pub side: OrderSide,
+    pub order_type: OrderType,
+    pub quantity: f64,
+    /// Required for `LIMIT` orders
+    pub price: Option<f64>,
+    /// Required for `LIMIT` orders
+    pub time_in_force: Option<TimeInForce>,
+    pub new_client_order_id: Option<String>,
+    pub iceberg_qty: Option<f64>,
+    pub strategy_id: Option<u64>,
+    pub strategy_type: Option<u64>,
+    /// `ACK`, `RESULT` or `FULL` (default)
+    pub new_order_resp_type: Option<String>,
+    pub self_trade_prevention_mode: Option<SelfTradePreventionMode>,
+}
+
+impl SorOrderRequest {
+    pub fn new<S: Into<String>>(
+        symbol: S, side: OrderSide, order_type: OrderType, quantity: f64,
+    ) -> Self {
+        SorOrderRequest {
+            symbol: symbol.into(),
+            side,
+            order_type,
+            quantity,
+            price: None,
+            time_in_force: None,
+            new_client_order_id: None,
+            iceberg_qty: None,
+            strategy_id: None,
+            strategy_type: None,
+            new_order_resp_type: None,
+            self_trade_prevention_mode: None,
+        }
+    }
 }
 
 /// `POST /api/v3/order/cancelReplace` request.
@@ -313,6 +406,7 @@ impl Display for TimeInForce {
 
 impl Account {
     // Account Information
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-account>
     pub fn get_account(&self) -> Result<AccountInformation> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -320,6 +414,8 @@ impl Account {
     }
 
     /// Account information, optionally omitting zero balances (`omitZeroBalances=true`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-account>
     pub fn get_account_with_params(&self, omit_zero_balances: bool) -> Result<AccountInformation> {
         let mut parameters: BTreeMap<String, String> = BTreeMap::new();
         if omit_zero_balances {
@@ -331,6 +427,8 @@ impl Account {
     }
 
     /// Current commission rates for a symbol (`GET /api/v3/account/commission`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#account-commission>
     pub fn get_account_commission<S>(&self, symbol: S) -> Result<AccountCommission>
     where
         S: Into<String>,
@@ -345,6 +443,8 @@ impl Account {
     /// Filters relevant to this account on a symbol (`GET /api/v3/myFilters`).
     ///
     /// This is the only endpoint that shows account-level `MAX_ASSET` filters.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-filters>
     pub fn get_my_filters<S>(&self, symbol: S) -> Result<MyFilters>
     where
         S: Into<String>,
@@ -357,6 +457,8 @@ impl Account {
     }
 
     /// Unfilled order count for all intervals (`GET /api/v3/rateLimit/order`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#rate-limit-order>
     pub fn get_order_rate_limits(&self) -> Result<Vec<OrderRateLimit>> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -367,6 +469,8 @@ impl Account {
     ///
     /// Supported combinations: `symbol` + `prevented_match_id`, `symbol` + `order_id`,
     /// `symbol` + `order_id` + `from_prevented_match_id`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-prevented-matches>
     pub fn get_prevented_matches<S, P, O, F, L>(
         &self, symbol: S, prevented_match_id: P, order_id: O, from_prevented_match_id: F, limit: L,
     ) -> Result<Vec<PreventedMatch>>
@@ -397,6 +501,8 @@ impl Account {
     }
 
     /// Allocations resulting from SOR order placement (`GET /api/v3/myAllocations`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-allocations>
     #[allow(clippy::too_many_arguments)]
     pub fn get_allocations<S, T1, T2, F, L, O>(
         &self, symbol: S, start_time: T1, end_time: T2, from_allocation_id: F, limit: L,
@@ -435,6 +541,8 @@ impl Account {
     /// All orders (active, canceled, filled) for a symbol (`GET /api/v3/allOrders`).
     ///
     /// If `order_id` is set, orders >= that id are returned; otherwise the most recent ones.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#all-orders>
     pub fn get_all_orders<S, O, T1, T2, L>(
         &self, symbol: S, order_id: O, start_time: T1, end_time: T2, limit: L,
     ) -> Result<Vec<Order>>
@@ -465,6 +573,7 @@ impl Account {
     }
 
     // Balance for a single Asset
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-account>
     pub fn get_balance<S>(&self, asset: S) -> Result<Balance>
     where
         S: Into<String>,
@@ -484,6 +593,7 @@ impl Account {
     }
 
     // Current open orders for ONE symbol
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-open-orders>
     pub fn get_open_orders<S>(&self, symbol: S) -> Result<Vec<Order>>
     where
         S: Into<String>,
@@ -497,6 +607,7 @@ impl Account {
     }
 
     // All current open orders
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-open-orders>
     pub fn get_all_open_orders(&self) -> Result<Vec<Order>> {
         let parameters: BTreeMap<String, String> = BTreeMap::new();
 
@@ -506,6 +617,7 @@ impl Account {
     }
 
     // Cancel all open orders for a single symbol
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#regarding-cancelrestrictions>
     pub fn cancel_all_open_orders<S>(&self, symbol: S) -> Result<Vec<OrderCanceled>>
     where
         S: Into<String>,
@@ -518,6 +630,7 @@ impl Account {
     }
 
     // Check an order's status
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-order>
     pub fn order_status<S>(&self, symbol: S, order_id: u64) -> Result<Order>
     where
         S: Into<String>,
@@ -532,6 +645,8 @@ impl Account {
     }
 
     /// Check an order's status by its client order id.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-order>
     pub fn order_status_with_client_id<S>(
         &self, symbol: S, orig_client_order_id: String,
     ) -> Result<Order>
@@ -550,6 +665,8 @@ impl Account {
     /// Place a test status order
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_order_status<S>(&self, symbol: S, order_id: u64) -> Result<()>
     where
         S: Into<String>,
@@ -565,6 +682,7 @@ impl Account {
     }
 
     // Place a LIMIT order - BUY
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn limit_buy<S, F>(&self, symbol: S, qty: F, price: f64) -> Result<Transaction>
     where
         S: Into<String>,
@@ -588,6 +706,8 @@ impl Account {
     /// Place a test limit order - BUY
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_limit_buy<S, F>(&self, symbol: S, qty: F, price: f64) -> Result<()>
     where
         S: Into<String>,
@@ -611,6 +731,7 @@ impl Account {
     }
 
     // Place a LIMIT order - SELL
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn limit_sell<S, F>(&self, symbol: S, qty: F, price: f64) -> Result<Transaction>
     where
         S: Into<String>,
@@ -634,6 +755,8 @@ impl Account {
     /// Place a test LIMIT order - SELL
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_limit_sell<S, F>(&self, symbol: S, qty: F, price: f64) -> Result<()>
     where
         S: Into<String>,
@@ -657,6 +780,7 @@ impl Account {
     }
 
     // Place a MARKET order - BUY
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn market_buy<S, F>(&self, symbol: S, qty: F) -> Result<Transaction>
     where
         S: Into<String>,
@@ -680,6 +804,8 @@ impl Account {
     /// Place a test MARKET order - BUY
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_market_buy<S, F>(&self, symbol: S, qty: F) -> Result<()>
     where
         S: Into<String>,
@@ -703,6 +829,7 @@ impl Account {
     }
 
     // Place a MARKET order with quote quantity - BUY
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn market_buy_using_quote_quantity<S, F>(
         &self, symbol: S, quote_order_qty: F,
     ) -> Result<Transaction>
@@ -727,6 +854,8 @@ impl Account {
     /// Place a test MARKET order with quote quantity - BUY
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_market_buy_using_quote_quantity<S, F>(
         &self, symbol: S, quote_order_qty: F,
     ) -> Result<()>
@@ -751,6 +880,7 @@ impl Account {
     }
 
     // Place a MARKET order - SELL
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn market_sell<S, F>(&self, symbol: S, qty: F) -> Result<Transaction>
     where
         S: Into<String>,
@@ -774,6 +904,8 @@ impl Account {
     /// Place a test MARKET order - SELL
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_market_sell<S, F>(&self, symbol: S, qty: F) -> Result<()>
     where
         S: Into<String>,
@@ -797,6 +929,7 @@ impl Account {
     }
 
     // Place a MARKET order with quote quantity - SELL
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn market_sell_using_quote_quantity<S, F>(
         &self, symbol: S, quote_order_qty: F,
     ) -> Result<Transaction>
@@ -821,6 +954,8 @@ impl Account {
     /// Place a test MARKET order with quote quantity - SELL
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_market_sell_using_quote_quantity<S, F>(
         &self, symbol: S, quote_order_qty: F,
     ) -> Result<()>
@@ -858,6 +993,8 @@ impl Account {
     ///     let result = account.stop_limit_buy_order("LTCBTC", 1, 0.1, 0.09, TimeInForce::GTC);
     /// }
     /// ```
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn stop_limit_buy_order<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce,
     ) -> Result<Transaction>
@@ -896,6 +1033,8 @@ impl Account {
     ///     let result = account.test_stop_limit_buy_order("LTCBTC", 1, 0.1, 0.09, TimeInForce::GTC);
     /// }
     /// ```
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_stop_limit_buy_order<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce,
     ) -> Result<()>
@@ -934,6 +1073,8 @@ impl Account {
     ///     let result = account.stop_limit_sell_order("LTCBTC", 1, 0.1, 0.09, TimeInForce::GTC);
     /// }
     /// ```
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     pub fn stop_limit_sell_order<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce,
     ) -> Result<Transaction>
@@ -972,6 +1113,8 @@ impl Account {
     ///     let result = account.test_stop_limit_sell_order("LTCBTC", 1, 0.1, 0.09, TimeInForce::GTC);
     /// }
     /// ```
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_stop_limit_sell_order<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce,
     ) -> Result<()>
@@ -997,6 +1140,8 @@ impl Account {
     }
 
     /// Place a custom order
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     #[allow(clippy::too_many_arguments)]
     pub fn custom_order<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: Option<f64>, order_side: OrderSide,
@@ -1020,6 +1165,8 @@ impl Account {
     }
 
     /// Place a custom order
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#new-order>
     #[allow(clippy::too_many_arguments)]
     pub fn custom_order_with_params<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: Option<f64>, order_side: OrderSide,
@@ -1048,6 +1195,8 @@ impl Account {
     /// Place a test custom order
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     #[allow(clippy::too_many_arguments)]
     pub fn test_custom_order<S, F>(
         &self, symbol: S, qty: F, price: f64, stop_price: Option<f64>, order_side: OrderSide,
@@ -1075,6 +1224,7 @@ impl Account {
     }
 
     // Check an order's status
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#delete-order>
     pub fn cancel_order<S>(&self, symbol: S, order_id: u64) -> Result<OrderCanceled>
     where
         S: Into<String>,
@@ -1088,6 +1238,7 @@ impl Account {
             .delete_signed(API::Spot(Spot::Order), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#delete-order>
     pub fn cancel_order_with_client_id<S>(
         &self, symbol: S, orig_client_order_id: String,
     ) -> Result<OrderCanceled>
@@ -1107,6 +1258,8 @@ impl Account {
     /// Place a test cancel order
     ///
     /// This order is sandboxed: it is validated, but not sent to the matching engine.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-type>
     pub fn test_cancel_order<S>(&self, symbol: S, order_id: u64) -> Result<()>
     where
         S: Into<String>,
@@ -1125,11 +1278,15 @@ impl Account {
     ///
     /// Note that Binance answers with HTTP 400 when the cancel fails in
     /// `STOP_ON_FAILURE` mode, which surfaces here as a `BinanceError`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-cancel-replace>
     pub fn cancel_replace_order(&self, req: CancelReplaceRequest) -> Result<CancelReplaceResponse> {
         self.cancel_replace_order_with_params(req, BTreeMap::new())
     }
 
     /// Same as [`Account::cancel_replace_order`] with extra raw request parameters.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-cancel-replace>
     pub fn cancel_replace_order_with_params(
         &self, req: CancelReplaceRequest, request_params: BTreeMap<String, String>,
     ) -> Result<CancelReplaceResponse> {
@@ -1206,6 +1363,8 @@ impl Account {
     ///
     /// Exactly one of `order_id` / `orig_client_order_id` must be provided; `new_qty`
     /// must be greater than 0 and lower than the order's current quantity.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-amend-keep-priority>
     pub fn amend_order_keep_priority<S, O, C, N>(
         &self, symbol: S, order_id: O, orig_client_order_id: C, new_qty: f64,
         new_client_order_id: N,
@@ -1234,6 +1393,8 @@ impl Account {
     }
 
     /// Amendments made to an order (`GET /api/v3/order/amendments`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#order-amendments>
     pub fn get_order_amendments<S, F, L>(
         &self, symbol: S, order_id: u64, from_execution_id: F, limit: L,
     ) -> Result<Vec<SpotOrderAmendment>>
@@ -1259,6 +1420,8 @@ impl Account {
     /// Place an OCO order list (`POST /api/v3/orderList/oco`).
     ///
     /// This replaces the deprecated `POST /api/v3/order/oco` endpoint.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-list-oco>
     pub fn new_oco_order_list(&self, req: OcoOrderListRequest) -> Result<OrderList> {
         let mut p: BTreeMap<String, String> = BTreeMap::new();
         p.insert("symbol".into(), req.symbol);
@@ -1278,6 +1441,8 @@ impl Account {
     }
 
     /// Place an OTO (one-triggers-the-other) order list (`POST /api/v3/orderList/oto`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-list-oto>
     pub fn new_oto_order_list(&self, req: OtoOrderListRequest) -> Result<OrderList> {
         let mut p: BTreeMap<String, String> = BTreeMap::new();
         p.insert("symbol".into(), req.symbol);
@@ -1296,6 +1461,8 @@ impl Account {
 
     /// Place an OTOCO (one-triggers-one-cancels-the-other) order list
     /// (`POST /api/v3/orderList/otoco`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#mandatory-parameters-based-on-pendingtype-or-workingtype>
     pub fn new_otoco_order_list(&self, req: OtocoOrderListRequest) -> Result<OrderList> {
         let mut p: BTreeMap<String, String> = BTreeMap::new();
         p.insert("symbol".into(), req.symbol);
@@ -1315,6 +1482,104 @@ impl Account {
             .post_signed(API::Spot(Spot::OrderListOtoco), request)
     }
 
+    /// Place an OPO (one-pays-the-other) order list (`POST /api/v3/orderList/opo`).
+    ///
+    /// Only available on symbols whose `opoAllowed` is true in the exchange information.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#mandatory-parameters-based-on-pendingabovetype-pendingbelowtype-or-workingtype>
+    pub fn new_opo_order_list(&self, req: OpoOrderListRequest) -> Result<OrderList> {
+        let mut p: BTreeMap<String, String> = BTreeMap::new();
+        p.insert("symbol".into(), req.symbol);
+        req.working.insert_into("working", &mut p);
+        req.pending.insert_into("pending", &mut p);
+        Self::insert_list_common(
+            &mut p,
+            req.list_client_order_id,
+            req.new_order_resp_type,
+            req.self_trade_prevention_mode,
+        );
+        let request = build_signed_request(p, self.recv_window)?;
+        self.client
+            .post_signed(API::Spot(Spot::OrderListOpo), request)
+    }
+
+    /// Place an OPOCO (one-pays-one-cancels-the-other) order list
+    /// (`POST /api/v3/orderList/opoco`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#order-list-opoco>
+    pub fn new_opoco_order_list(&self, req: OpocoOrderListRequest) -> Result<OrderList> {
+        let mut p: BTreeMap<String, String> = BTreeMap::new();
+        p.insert("symbol".into(), req.symbol);
+        req.working.insert_into("working", &mut p);
+        p.insert("pendingSide".into(), req.pending_side.to_string());
+        req.pending_above.insert_into("pendingAbove", &mut p);
+        req.pending_below.insert_into("pendingBelow", &mut p);
+        Self::insert_list_common(
+            &mut p,
+            req.list_client_order_id,
+            req.new_order_resp_type,
+            req.self_trade_prevention_mode,
+        );
+        let request = build_signed_request(p, self.recv_window)?;
+        self.client
+            .post_signed(API::Spot(Spot::OrderListOpoco), request)
+    }
+
+    /// Place an order using Smart Order Routing (`POST /api/v3/sor/order`).
+    ///
+    /// Only available on symbols listed in the `sors` section of the exchange information.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#sor-order>
+    pub fn sor_order(&self, req: SorOrderRequest) -> Result<Transaction> {
+        let request = build_signed_request(Self::build_sor_order(req), self.recv_window)?;
+        self.client.post_signed(API::Spot(Spot::SorOrder), request)
+    }
+
+    /// Validate a Smart Order Routing order without sending it to the matching engine
+    /// (`POST /api/v3/sor/order/test`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#sor-order-test>
+    pub fn test_sor_order(&self, req: SorOrderRequest) -> Result<()> {
+        let request = build_signed_request(Self::build_sor_order(req), self.recv_window)?;
+        self.client
+            .post_signed::<Empty>(API::Spot(Spot::SorOrderTest), request)
+            .map(|_| ())
+    }
+
+    fn build_sor_order(req: SorOrderRequest) -> BTreeMap<String, String> {
+        let mut p: BTreeMap<String, String> = BTreeMap::new();
+        p.insert("symbol".into(), req.symbol);
+        p.insert("side".into(), req.side.to_string());
+        p.insert("type".into(), req.order_type.to_string());
+        p.insert("quantity".into(), req.quantity.to_string());
+        if let Some(price) = req.price {
+            p.insert("price".into(), price.to_string());
+        }
+        if let Some(tif) = req.time_in_force {
+            p.insert("timeInForce".into(), tif.to_string());
+        }
+        p.insert(
+            "newClientOrderId".into(),
+            req.new_client_order_id.unwrap_or_else(uuid_spot),
+        );
+        if let Some(iq) = req.iceberg_qty {
+            p.insert("icebergQty".into(), iq.to_string());
+        }
+        if let Some(id) = req.strategy_id {
+            p.insert("strategyId".into(), id.to_string());
+        }
+        if let Some(st) = req.strategy_type {
+            p.insert("strategyType".into(), st.to_string());
+        }
+        if let Some(rt) = req.new_order_resp_type {
+            p.insert("newOrderRespType".into(), rt);
+        }
+        if let Some(stp) = req.self_trade_prevention_mode {
+            p.insert("selfTradePreventionMode".into(), stp.to_string());
+        }
+        p
+    }
+
     fn insert_list_common(
         p: &mut BTreeMap<String, String>, list_client_order_id: Option<String>,
         new_order_resp_type: Option<String>, stp: Option<SelfTradePreventionMode>,
@@ -1331,6 +1596,8 @@ impl Account {
     }
 
     /// Query an order list by `orderListId` (`GET /api/v3/orderList`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-order-list>
     pub fn get_order_list(&self, order_list_id: u64) -> Result<OrderList> {
         let mut parameters: BTreeMap<String, String> = BTreeMap::new();
         parameters.insert("orderListId".into(), order_list_id.to_string());
@@ -1340,6 +1607,8 @@ impl Account {
     }
 
     /// Query an order list by its `listClientOrderId` (`GET /api/v3/orderList`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#get-order-list>
     pub fn get_order_list_with_client_id<S>(&self, list_client_order_id: S) -> Result<OrderList>
     where
         S: Into<String>,
@@ -1352,6 +1621,8 @@ impl Account {
     }
 
     /// All order lists (`GET /api/v3/allOrderList`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#all-order-list>
     pub fn get_all_order_lists<F, T1, T2, L>(
         &self, from_id: F, start_time: T1, end_time: T2, limit: L,
     ) -> Result<Vec<OrderList>>
@@ -1380,6 +1651,8 @@ impl Account {
     }
 
     /// Currently open order lists (`GET /api/v3/openOrderList`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#open-order-list>
     pub fn get_open_order_lists(&self) -> Result<Vec<OrderList>> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1389,6 +1662,8 @@ impl Account {
     /// Cancel an entire order list (`DELETE /api/v3/orderList`).
     ///
     /// Either `order_list_id` or `list_client_order_id` must be provided.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/trading-endpoints#delete-order-list>
     pub fn cancel_order_list<S, O, C>(
         &self, symbol: S, order_list_id: O, list_client_order_id: C,
     ) -> Result<OrderList>
@@ -1414,6 +1689,8 @@ impl Account {
     ///
     /// `order_id` can only be combined with `symbol`; `from_id` cannot be combined with
     /// `start_time`/`end_time`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-trades>
     pub fn trade_history_with_params<S, O, T1, T2, F, L>(
         &self, symbol: S, order_id: O, start_time: T1, end_time: T2, from_id: F, limit: L,
     ) -> Result<Vec<TradeHistory>>
@@ -1448,6 +1725,7 @@ impl Account {
     }
 
     // Trade history
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-trades>
     pub fn trade_history<S>(&self, symbol: S) -> Result<Vec<TradeHistory>>
     where
         S: Into<String>,
@@ -1461,6 +1739,7 @@ impl Account {
     }
 
     // Trade history starting from selected date
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-trades>
     pub fn trade_history_from<S>(&self, symbol: S, start_time: u64) -> Result<Vec<TradeHistory>>
     where
         S: Into<String>,
@@ -1478,6 +1757,7 @@ impl Account {
     }
 
     // Trade history starting from selected time to some time
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-trades>
     pub fn trade_history_from_to<S>(
         &self, symbol: S, start_time: u64, end_time: u64,
     ) -> Result<Vec<TradeHistory>>

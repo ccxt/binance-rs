@@ -625,7 +625,7 @@ mod tests {
                 Matcher::UrlEncoded("timeInForce".into(), "GTC".into()),
                 Matcher::Regex(r"timestamp=\d+".into()),
                 Matcher::UrlEncoded("type".into(), "STOP_LOSS_LIMIT".into()),
-                Matcher::Regex(r"newClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+".into()),
+                Matcher::Regex(r"newClientOrderId=x-TKT5PX2F[A-Za-z0-9]+".into()),
             ]))
             .with_body_from_file("tests/mocks/account/stop_limit_buy.json")
             .create();
@@ -1083,6 +1083,8 @@ mod tests {
                 Matcher::UrlEncoded("belowStopPrice".into(), "1".into()),
                 Matcher::UrlEncoded("belowTimeInForce".into(), "GTC".into()),
                 Matcher::UrlEncoded("belowIcebergQty".into(), "1".into()),
+                Matcher::Regex(r"aboveClientOrderId=x-TKT5PX2F[A-Za-z0-9]+".into()),
+                Matcher::Regex(r"belowClientOrderId=x-TKT5PX2F[A-Za-z0-9]+".into()),
                 Matcher::UrlEncoded("listClientOrderId".into(), "lH1YDkuQKWiXVXHPSKYEIp".into()),
                 Matcher::UrlEncoded("selfTradePreventionMode".into(), "EXPIRE_TAKER".into()),
                 Matcher::Regex(r"timestamp=\d+".into()),

@@ -7,7 +7,9 @@ use crate::model::{
 };
 use crate::futures::model;
 use crate::futures::model::{
-    AccountConfigUpdateEvent, AlgoUpdateEvent, MarginCallEvent, TradeLiteEvent,
+    AccountConfigUpdateEvent, AlgoUpdateEvent, AssetIndexEvent, CompositeIndexEvent,
+    ConditionalOrderTriggerRejectEvent, ContractInfoEvent, GridUpdateEvent, MarginCallEvent,
+    StrategyUpdateEvent, TradeLiteEvent, TradingSessionEvent,
 };
 use error_chain::bail;
 use url::Url;
@@ -50,11 +52,17 @@ impl FuturesStreamRoute {
     }
 
     /// Pick the route a stream name belongs to.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice>
     pub fn for_stream(stream: &str) -> FuturesStreamRoute {
         let name = stream.split('@').nth(1).unwrap_or("");
-        if stream == "!bookTicker" || name.starts_with("bookTicker") || name.starts_with("depth") {
+        if stream == "!bookTicker" ||
+            name.starts_with("bookTicker") ||
+            name.starts_with("depth") ||
+            name.starts_with("rpiDepth")
+        {
             FuturesStreamRoute::Public
-        } else if stream.contains('@') || stream.starts_with('!') {
+        } else if stream.contains('@') || stream.starts_with('!') || stream == "tradingSession" {
             FuturesStreamRoute::Market
         } else {
             // A bare listen key
@@ -103,6 +111,8 @@ impl FuturesWebsocketAPI {
 }
 
 /// Build the stream URL for a market, route and subscription.
+///
+/// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
 pub fn futures_stream_url(
     market: &FuturesMarket, route: FuturesStreamRoute, subscription: &str,
 ) -> String {
@@ -122,6 +132,22 @@ pub enum FuturesWebsocketEvent {
     MarginCall(MarginCallEvent),
     /// `ACCOUNT_CONFIG_UPDATE`: leverage or multi-assets mode change
     AccountConfigUpdate(AccountConfigUpdateEvent),
+    /// `CONDITIONAL_ORDER_TRIGGER_REJECT`: a triggered conditional order was rejected
+    ConditionalOrderTriggerReject(ConditionalOrderTriggerRejectEvent),
+    /// `STRATEGY_UPDATE`: a strategy was created, cancelled or expired
+    StrategyUpdate(StrategyUpdateEvent),
+    /// `GRID_UPDATE`: a sub order of a grid strategy was filled
+    GridUpdate(GridUpdateEvent),
+    /// `<symbol>@compositeIndex`
+    CompositeIndex(CompositeIndexEvent),
+    /// `!contractInfo`
+    ContractInfo(ContractInfoEvent),
+    /// `<assetSymbol>@assetIndex`
+    AssetIndex(AssetIndexEvent),
+    /// `!assetIndex@arr`
+    AssetIndexAll(Vec<AssetIndexEvent>),
+    /// `tradingSession`: session change of a TradFi market
+    TradingSession(TradingSessionEvent),
     AggrTrades(AggrTradesEvent),
     Trade(TradeEvent),
     OrderBook(OrderBook),
@@ -184,6 +210,8 @@ impl<'a> FuturesWebSockets<'a> {
 
     /// Connect to a single stream (or a listen key), picking the routed entry point
     /// (`/public`, `/market` or `/private`) from the stream name.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn connect(&mut self, market: &FuturesMarket, subscription: &'a str) -> Result<()> {
         let route = Self::default_route(market, subscription);
         self.connect_with_route(market, route, subscription)
@@ -200,6 +228,8 @@ impl<'a> FuturesWebSockets<'a> {
     }
 
     /// Connect to a single stream on an explicit route.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice>
     pub fn connect_with_route(
         &mut self, market: &FuturesMarket, route: FuturesStreamRoute, subscription: &str,
     ) -> Result<()> {
@@ -208,6 +238,8 @@ impl<'a> FuturesWebSockets<'a> {
 
     /// Connect to `config.futures_ws_endpoint`; the endpoint is used verbatim, so include the
     /// route and `/ws/<stream>` part in it.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn connect_with_config(
         &mut self, market: &FuturesMarket, subscription: &'a str, config: &'a Config,
     ) -> Result<()> {
@@ -222,6 +254,8 @@ impl<'a> FuturesWebSockets<'a> {
 
     /// Connect to several streams at once. All streams must belong to the same route; the
     /// route is picked from the first stream.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn connect_multiple_streams(
         &mut self, market: &FuturesMarket, endpoints: &[String],
     ) -> Result<()> {
@@ -233,6 +267,8 @@ impl<'a> FuturesWebSockets<'a> {
     }
 
     /// Connect to several streams at once on an explicit route.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice>
     pub fn connect_multiple_streams_with_route(
         &mut self, market: &FuturesMarket, route: FuturesStreamRoute, endpoints: &[String],
     ) -> Result<()> {
@@ -266,11 +302,25 @@ impl<'a> FuturesWebSockets<'a> {
         self.handle_msg(msg)
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/user-data-streams>
     pub fn handle_msg(&mut self, msg: &str) -> Result<()> {
         let value: serde_json::Value = serde_json::from_str(msg)?;
 
         if let Some(data) = value.get("data") {
             self.handle_msg(&data.to_string())?;
+            return Ok(());
+        }
+
+        // `!assetIndex@arr`: its elements are told apart from the other array streams by name.
+        if value
+            .get(0)
+            .and_then(|first| first.get("e"))
+            .and_then(|e| e.as_str()) ==
+            Some("assetIndexUpdate")
+        {
+            (self.handler)(FuturesWebsocketEvent::AssetIndexAll(
+                serde_json::from_value(value)?,
+            ))?;
             return Ok(());
         }
 
@@ -306,6 +356,30 @@ impl<'a> FuturesWebSockets<'a> {
                 "indexPriceUpdate" => Some(FuturesWebsocketEvent::IndexPrice(
                     serde_json::from_value(value.clone())?,
                 )),
+                "CONDITIONAL_ORDER_TRIGGER_REJECT" => {
+                    Some(FuturesWebsocketEvent::ConditionalOrderTriggerReject(
+                        serde_json::from_value(value.clone())?,
+                    ))
+                }
+                "STRATEGY_UPDATE" => Some(FuturesWebsocketEvent::StrategyUpdate(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "GRID_UPDATE" => Some(FuturesWebsocketEvent::GridUpdate(serde_json::from_value(
+                    value.clone(),
+                )?)),
+                "compositeIndex" => Some(FuturesWebsocketEvent::CompositeIndex(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "contractInfo" => Some(FuturesWebsocketEvent::ContractInfo(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "assetIndexUpdate" => Some(FuturesWebsocketEvent::AssetIndex(
+                    serde_json::from_value(value.clone())?,
+                )),
+                "EquityUpdate" | "CommodityUpdate" | "FXUpdate" | "HK_EquityUpdate" |
+                "KR_EquityUpdate" | "CN_EquityUpdate" | "TW_EquityUpdate" => Some(
+                    FuturesWebsocketEvent::TradingSession(serde_json::from_value(value.clone())?),
+                ),
                 _ => None,
             };
             if let Some(action) = action {
@@ -343,6 +417,7 @@ impl<'a> FuturesWebSockets<'a> {
         Ok(())
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect>
     pub fn event_loop(&mut self, running: &AtomicBool) -> Result<()> {
         while running.load(Ordering::Relaxed) {
             if let Some(ref mut socket) = self.socket {

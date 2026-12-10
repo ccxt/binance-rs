@@ -15,18 +15,21 @@ pub struct General {
 
 impl General {
     // Test connectivity
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/general-endpoints#ping>
     pub fn ping(&self) -> Result<String> {
         self.client.get::<Empty>(API::Spot(Spot::Ping), None)?;
         Ok("pong".into())
     }
 
     // Check server time
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/general-endpoints#time>
     pub fn get_server_time(&self) -> Result<ServerTime> {
         self.client.get(API::Spot(Spot::Time), None)
     }
 
     // Obtain exchange information
     // - Current exchange trading rules and symbol information
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/general-endpoints#exchange-info>
     pub fn exchange_info(&self) -> Result<ExchangeInformation> {
         self.client.get(API::Spot(Spot::ExchangeInfo), None)
     }
@@ -37,6 +40,8 @@ impl General {
     /// - `symbol_status`: e.g. `TRADING`, `HALT`, `BREAK`, `CANCEL_ONLY`; cannot be combined
     ///   with `symbols`
     /// - `show_permission_sets`: set to `false` to omit `permissionSets` (default `true`)
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/general-endpoints#exchange-info>
     pub fn exchange_info_with_params<S, T, P>(
         &self, symbols: Option<&[S]>, symbol_status: T, show_permission_sets: P,
     ) -> Result<ExchangeInformation>
@@ -65,6 +70,7 @@ impl General {
     }
 
     // Get Symbol information
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/general-endpoints#exchange-info>
     pub fn get_symbol_info<S>(&self, symbol: S) -> Result<Symbol>
     where
         S: Into<String>,

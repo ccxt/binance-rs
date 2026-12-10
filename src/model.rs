@@ -63,6 +63,10 @@ pub struct Symbol {
     pub cancel_replace_allowed: Option<bool>,
     pub amend_allowed: Option<bool>,
     pub peg_instructions_allowed: Option<bool>,
+    /// Whether `MARKET` orders accept `quoteNotionalLimit`
+    pub market_quote_notional_limit_allowed: Option<bool>,
+    /// Whether `LIMIT` orders accept `quoteNotionalLimit`
+    pub limit_quote_notional_limit_allowed: Option<bool>,
     pub is_spot_trading_allowed: bool,
     pub is_margin_trading_allowed: bool,
     pub filters: Vec<Filters>,
@@ -372,6 +376,9 @@ pub struct Order {
     pub pegged_price: Option<f64>,
     /// Cause of the order's expiration, only present for expired orders
     pub expiry_reason: Option<String>,
+    /// Maximum quote asset notional the order may consume, only present if it was set
+    #[serde(default, with = "string_or_float_opt")]
+    pub quote_notional_limit: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -404,6 +411,9 @@ pub struct OrderCanceled {
     pub iceberg_qty: Option<f64>,
     pub self_trade_prevention_mode: Option<String>,
     pub expiry_reason: Option<String>,
+    /// Maximum quote asset notional the order may consume, only present if it was set
+    #[serde(default, with = "string_or_float_opt")]
+    pub quote_notional_limit: Option<f64>,
 }
 
 /// Result of `DELETE /api/v3/openOrders`, which cancels both plain orders and order lists.
@@ -561,7 +571,34 @@ pub struct Transaction {
     pub working_time: Option<i64>,
     pub self_trade_prevention_mode: Option<String>,
     pub expiry_reason: Option<String>,
+    /// Maximum quote asset notional the order may consume, only present if it was set
+    #[serde(default, with = "string_or_float_opt")]
+    pub quote_notional_limit: Option<f64>,
+    /// `SOR` or `EXCHANGE`, only present for orders placed through Smart Order Routing
+    pub working_floor: Option<String>,
+    /// Only present for orders placed through Smart Order Routing
+    pub used_sor: Option<bool>,
     pub fills: Option<Vec<FillInfo>>,
+    /// Self-trade preventions that happened while the order was placed (`FULL` responses)
+    pub prevented_matches: Option<Vec<OrderPreventedMatch>>,
+}
+
+/// Entry of `preventedMatches` in a `FULL` order response
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderPreventedMatch {
+    pub prevented_match_id: Option<u64>,
+    pub maker_order_id: Option<u64>,
+    pub maker_symbol: Option<String>,
+    #[serde(default, with = "string_or_float_opt")]
+    pub price: Option<f64>,
+    #[serde(default, with = "string_or_float_opt")]
+    pub taker_prevented_quantity: Option<f64>,
+    #[serde(default, with = "string_or_float_opt")]
+    pub maker_prevented_quantity: Option<f64>,
+    /// STP mode the engine applied, only present when it differs from the order's own
+    /// `selfTradePreventionMode`. One of `EXPIRE_MAKER`, `EXPIRE_BOTH`, `DECREMENT`.
+    pub effective_self_trade_prevention_mode: Option<String>,
 }
 
 fn default_stop_price() -> f64 {
@@ -578,8 +615,86 @@ pub struct FillInfo {
     #[serde(with = "string_or_float")]
     pub commission: f64,
     pub commission_asset: String,
-    pub trade_id: Option<u64>,
+    /// `-1` for fills made through Smart Order Routing
+    pub trade_id: Option<i64>,
+    /// Only present for Smart Order Routing fills, e.g. `ONE_PARTY_TRADE_REPORT`
+    pub match_type: Option<String>,
+    /// Only present for Smart Order Routing fills
+    pub alloc_id: Option<i64>,
 }
+
+/// Response of `GET /api/v3/executionRules`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionRules {
+    pub symbol_rules: Vec<SymbolExecutionRules>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolExecutionRules {
+    pub symbol: String,
+    pub rules: Vec<ExecutionRule>,
+}
+
+/// One execution rule of a symbol. Only `PRICE_RANGE` exists today; its multipliers bound
+/// the prices orders may execute at relative to the reference price.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionRule {
+    pub rule_type: String,
+    #[serde(default, with = "string_or_float_opt")]
+    pub bid_limit_mult_up: Option<f64>,
+    #[serde(default, with = "string_or_float_opt")]
+    pub bid_limit_mult_down: Option<f64>,
+    #[serde(default, with = "string_or_float_opt")]
+    pub ask_limit_mult_up: Option<f64>,
+    #[serde(default, with = "string_or_float_opt")]
+    pub ask_limit_mult_down: Option<f64>,
+}
+
+/// Response of `GET /api/v3/referencePrice`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferencePrice {
+    pub symbol: String,
+    /// `None` when no reference price is currently set
+    #[serde(default, with = "string_or_float_opt")]
+    pub reference_price: Option<f64>,
+    /// Time the reference price was valid at
+    pub timestamp: u64,
+}
+
+/// Response of `GET /api/v3/referencePrice/calculation`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferencePriceCalculation {
+    pub symbol: String,
+    /// `ARITHMETIC_MEAN` or `EXTERNAL`
+    pub calculation_type: String,
+    /// Only for `ARITHMETIC_MEAN`
+    pub bucket_count: Option<u64>,
+    /// Only for `ARITHMETIC_MEAN`
+    pub bucket_width_ms: Option<u64>,
+    /// Only for `EXTERNAL`
+    pub external_calculation_id: Option<u64>,
+}
+
+/// Element of `GET /api/v3/historicalBlockTrades`
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockTrade {
+    pub id: u64,
+    #[serde(with = "string_or_float")]
+    pub price: f64,
+    #[serde(with = "string_or_float")]
+    pub qty: f64,
+    #[serde(with = "string_or_float")]
+    pub quote_qty: f64,
+    pub time: u64,
+    pub is_buyer_maker: bool,
+}
+
 /// Response to a test order (endpoint /api/v3/order/test).
 ///
 /// Currently, the API responds {} on a successfull test transaction,
@@ -1022,6 +1137,15 @@ pub struct OrderTradeEvent {
     /// Expiry reason, only present when the order has expired
     #[serde(rename = "eR")]
     pub expiry_reason: Option<String>,
+
+    /// Quote notional limit, only present if the order was placed with one
+    #[serde(rename = "Qq")]
+    pub quote_notional_limit: Option<String>,
+
+    /// STP mode the engine applied; only on prevented-match reports where it differs from
+    /// the order's own mode. One of `EXPIRE_MAKER`, `EXPIRE_BOTH`, `DECREMENT`.
+    #[serde(rename = "eV")]
+    pub effective_self_trade_prevention_mode: Option<String>,
 }
 
 /// Spot user data stream `outboundAccountPosition` event
@@ -1152,6 +1276,40 @@ pub struct GenericEvent {
 
     #[serde(rename = "E")]
     pub event_time: u64,
+
+    /// Time the server will shut down, only present on `serverShutdown`
+    #[serde(rename = "T", default)]
+    pub shutdown_time: Option<u64>,
+}
+
+/// Block Trade Streams push block trade information in real time.
+///
+/// Stream Name: \<symbol\>@blockTrade
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BlockTradeEvent {
+    #[serde(rename = "e")]
+    pub event_type: String,
+
+    #[serde(rename = "E")]
+    pub event_time: u64,
+
+    #[serde(rename = "s")]
+    pub symbol: String,
+
+    #[serde(rename = "t")]
+    pub block_trade_id: u64,
+
+    #[serde(rename = "p")]
+    pub price: String,
+
+    #[serde(rename = "q")]
+    pub qty: String,
+
+    #[serde(rename = "T")]
+    pub trade_time: u64,
+
+    #[serde(rename = "m")]
+    pub is_buyer_maker: bool,
 }
 
 /// The Aggregate Trade Streams push trade information that is aggregated for a single taker order.

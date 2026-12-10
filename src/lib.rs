@@ -18,6 +18,7 @@
 
 mod client;
 pub mod errors;
+pub mod signer;
 pub mod util;
 
 pub mod model;
@@ -32,3 +33,4 @@ pub mod userstream;
 pub mod websockets;
 
 pub mod futures;
+pub mod portfolio_margin;

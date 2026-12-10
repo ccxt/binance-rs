@@ -18,6 +18,7 @@ pub struct UserStream {
 /// for API compatibility only and will fail against production.
 impl UserStream {
     // User Stream
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/user-data-stream>
     #[deprecated(
         note = "retired by Binance on 2026-02-20, use WebSockets::connect_user_data_stream"
     )]
@@ -25,6 +26,7 @@ impl UserStream {
         self.client.post(API::Spot(Spot::UserDataStream))
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/user-data-stream>
     #[deprecated(
         note = "retired by Binance on 2026-02-20, use WebSockets::connect_user_data_stream"
     )]
@@ -32,6 +34,7 @@ impl UserStream {
         self.client.put(API::Spot(Spot::UserDataStream), listen_key)
     }
 
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/user-data-stream>
     #[deprecated(
         note = "retired by Binance on 2026-02-20, use WebSockets::connect_user_data_stream"
     )]

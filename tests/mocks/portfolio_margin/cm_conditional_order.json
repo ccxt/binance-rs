@@ -1,0 +1,21 @@
+{
+  "newClientStrategyId": "testOrder",
+  "strategyId": 123445,
+  "strategyStatus": "NEW",
+  "strategyType": "TRAILING_STOP_MARKET",
+  "origQty": "10",
+  "price": "0",
+  "reduceOnly": false,
+  "side": "BUY",
+  "positionSide": "SHORT",
+  "stopPrice": "9300",
+  "symbol": "BTCUSD_200925",
+  "pair": "BTCUSD",
+  "timeInForce": "GTC",
+  "activatePrice": "9020",
+  "priceRate": "0.3",
+  "bookTime": 1566818724710,
+  "updateTime": 1566818724722,
+  "workingType": "CONTRACT_PRICE",
+  "priceProtect": false
+}

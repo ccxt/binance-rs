@@ -1,0 +1,1280 @@
+# binance-rs: complete reference
+
+> Unofficial Rust client for the Binance Spot, USDⓈ-M Futures and Portfolio Margin APIs,
+> including TradFi perpetuals (stocks, ETFs, commodities, FX). Crate name `binance`.
+> Synchronous: REST calls block (reqwest blocking client), websockets run a blocking event
+> loop (tungstenite). Every call returns `binance::errors::Result<T>`.
+
+This file is self-contained: how the package works, how to use each part, then every public
+method. A shorter version is llm.txt. Notes for changing the crate itself are in AGENTS.md.
+
+## Contents
+
+1. Install
+2. How the package works
+3. Configuration: live, Demo Trading, testnet
+4. Errors
+5. Spot: market data
+6. Spot: account and orders
+7. Spot: order lists and Smart Order Routing
+8. USDⓈ-M futures: market data
+9. USDⓈ-M futures: orders
+10. TradFi perpetuals
+11. Websockets
+12. Limits and gotchas
+13. API keys, signing and headers
+14. Portfolio Margin
+15. Method reference
+
+## 1. Install
+
+```toml
+[dependencies]
+binance = "0.21"
+```
+
+Rust 1.89 or newer (edition 2024). Optional feature `vendored-tls` builds OpenSSL from
+source for reqwest and tungstenite.
+
+## 2. How the package works
+
+**One struct per API area.** Each struct owns an HTTP client plus the credentials, and
+exposes one method per endpoint.
+
+| Area | Spot | USDⓈ-M futures |
+| --- | --- | --- |
+| Connectivity, exchange info | `binance::general::General` | `binance::futures::general::FuturesGeneral` |
+| Market data | `binance::market::Market` | `binance::futures::market::FuturesMarket` |
+| Account and orders (signed) | `binance::account::Account` | `binance::futures::account::FuturesAccount` |
+| Wallet (`/sapi`) | `binance::savings::Savings` | |
+| Listen keys | `binance::userstream::UserStream` (retired by Binance) | `binance::futures::userstream::FuturesUserStream` |
+| Websocket streams | `binance::websockets::WebSockets` | `binance::futures::websockets::FuturesWebSockets` |
+| Response and event types | `binance::model` | `binance::futures::model` |
+
+**Construction** goes through the `binance::api::Binance` trait, which every REST struct
+implements. The type annotation selects the struct:
+
+```rust
+use binance::api::Binance;
+use binance::config::Config;
+use binance::market::Market;
+use binance::account::Account;
+
+let market: Market = Binance::new(None, None);                       // public data
+let account: Account = Binance::new(Some(key), Some(secret));        // signed
+let demo: Account = Binance::new_with_config(Some(key), Some(secret), &Config::demo());
+```
+
+- `Binance::new(api_key: Option<String>, secret_key: Option<String>)`
+- `Binance::new_with_config(api_key, secret_key, &Config)`
+- `set_verbose(true)` prints every request URL, headers and response.
+
+**What happens on a call.** The method puts its parameters in a sorted map, turns it into a
+percent-encoded query string and sends it. Signed methods add `recvWindow` and `timestamp`,
+sign the query string with HMAC-SHA256 using the secret, append `signature`, and send the
+API key in the `X-MBX-APIKEY` header. A `200` response is deserialized into the method's
+return type. GET requests are retried once if the connection drops before a response
+arrives; requests that place or change orders are never retried automatically.
+
+**Conventions.**
+
+- Symbols are Binance symbols, upper case: `"BTCUSDT"`. Stream names are lower case:
+  `"btcusdt@aggTrade"`.
+- Prices and quantities are passed as `f64` and sent as written. They must already respect
+  the symbol's filters (`PRICE_FILTER` tick size, `LOT_SIZE` step size, minimum notional),
+  which are in the exchange information. Round before calling.
+- Response decimals are parsed into `f64` in REST models; websocket events mostly keep
+  them as `String`, exactly as Binance sends them.
+- Optional parameters are generic `Into<Option<T>>`: pass a value or `None`. When a
+  `String` is expected, pass `"BTCUSDT".to_string()`, not `&str`.
+- Timestamps are Unix milliseconds (`u64`).
+- Client order ids are generated automatically when not given.
+- The clients are `Clone` and can be moved to threads. There is no async API; in an async
+  program call them inside `spawn_blocking`.
+
+## 3. Configuration: live, Demo Trading, testnet
+
+`binance::config::Config` holds the base URLs and `recv_window` (default 5000 ms).
+
+| Constructor | Spot REST | Futures REST | Use |
+| --- | --- | --- | --- |
+| `Config::default()` | `https://api.binance.com` | `https://fapi.binance.com` | live trading |
+| `Config::demo()` | `https://demo-api.binance.com` | `https://demo-fapi.binance.com` | Demo Trading: real prices, simulated funds, keys from demo.binance.com |
+| `Config::testnet()` | `https://testnet.binance.vision` | `https://testnet.binancefuture.com` | legacy testnets |
+
+Builder setters, each returning `Config`: `set_rest_api_endpoint`, `set_ws_endpoint`,
+`set_ws_api_endpoint`, `set_futures_rest_api_endpoint`, `set_futures_ws_endpoint`,
+`set_portfolio_margin_rest_api_endpoint`, `set_recv_window`, `set_key_type` (HMAC, RSA or
+Ed25519 keys, section 13), `set_header` (extra request headers, section 13) and `set_proxy`
+(REST proxy, section 13). Use the
+endpoint setters for Binance.US or an API cluster such as `https://api1.binance.com`.
+Portfolio Margin uses `https://papi.binance.com` (`Config::default()`) and the futures
+testnet host in `Config::testnet()`.
+
+```rust
+let config = Config::demo().set_recv_window(10_000);
+let account: FuturesAccount = Binance::new_with_config(Some(key), Some(secret), &config);
+```
+
+Demo Trading does not offer Smart Order Routing, futures convert or portfolio margin
+information, and history download requests return no download id.
+
+## 4. Errors
+
+`binance::errors::Result<T>` is `Result<T, binance::errors::Error>` (an `error_chain`
+error). Inspect it with `err.kind()` or `err.0`:
+
+```rust
+use binance::errors::ErrorKind;
+
+match account.market_buy("BTCUSDT", 0.001) {
+    Ok(order) => println!("{:?}", order),
+    Err(err) => match err.kind() {
+        // Binance rejected the request (HTTP 400): code and message from Binance
+        ErrorKind::BinanceError(response) => match response.code {
+            -1013 => println!("filter failure: {}", response.msg),
+            -2010 => println!("insufficient funds: {}", response.msg),
+            -2027 => println!("position limit at this leverage: {}", response.msg),
+            code => println!("Binance error {}: {}", code, response.msg),
+        },
+        // "Unauthorized", "Internal Server Error", "Service Unavailable", other statuses
+        ErrorKind::Msg(msg) => println!("{}", msg),
+        // ReqError (network), Json (unexpected response shape), ...
+        other => println!("{:?}", other),
+    },
+}
+```
+
+`Display` on a `BinanceError` prints only the variant name; use `{:?}` or match on it to
+see the code and message.
+
+## 5. Spot: market data
+
+```rust
+use binance::api::*;
+use binance::market::*;
+
+let market: Market = Binance::new(None, None);
+
+let book = market.get_depth("BTCUSDT")?;                 // 100 levels
+let book = market.get_custom_depth("BTCUSDT", 5000)?;    // up to 7500
+let price = market.get_price("BTCUSDT")?.price;
+let stats = market.get_24h_price_stats("BTCUSDT")?;
+let klines = market.get_klines("BTCUSDT", "1h", 100, None, None)?;
+let trades = market.get_trades("BTCUSDT", 50)?;
+
+// Price range rules and the reference price they are based on
+let rules = market.get_execution_rules("BTCUSDT".to_string())?;
+let reference = market.get_reference_price("BTCUSDT")?;          // reference_price: Option<f64>
+let how = market.get_reference_price_calculation("BTCUSDT")?;
+let blocks = market.get_historical_block_trades("BTCUSDT", 0, 100)?;
+```
+
+`General` gives `ping()`, `get_server_time()`, `exchange_info()` and
+`get_symbol_info("BTCUSDT")`. A `Symbol` lists `filters`, `order_types` and what the symbol
+allows: `oco_allowed`, `oto_allowed`, `opo_allowed`, `amend_allowed`,
+`market_quote_notional_limit_allowed`, `limit_quote_notional_limit_allowed`, ...
+
+## 6. Spot: account and orders
+
+```rust
+use binance::api::*;
+use binance::account::*;
+
+let account: Account = Binance::new(Some(key), Some(secret));
+
+let info = account.get_account()?;                 // balances, permissions
+let free = account.get_balance("USDT")?.free;
+
+let order = account.limit_buy("BTCUSDT", 0.001, 90000.0)?;   // returns model::Transaction
+let status = account.order_status("BTCUSDT", order.order_id)?;
+account.cancel_order("BTCUSDT", order.order_id)?;
+
+account.market_buy("BTCUSDT", 0.001)?;
+account.market_buy_using_quote_quantity("BTCUSDT", 50.0)?;    // spend 50 USDT
+account.market_sell("BTCUSDT", 0.001)?;
+
+let open = account.get_open_orders("BTCUSDT")?;
+account.cancel_all_open_orders("BTCUSDT")?;
+let fills = account.trade_history("BTCUSDT")?;
+```
+
+Any order type, with any extra Binance parameter:
+
+```rust
+use std::collections::BTreeMap;
+
+let mut params = BTreeMap::new();
+params.insert("selfTradePreventionMode".to_string(), "EXPIRE_TAKER".to_string());
+params.insert("quoteNotionalLimit".to_string(), "100".to_string()); // BUY side only
+
+let order = account.custom_order_with_params(
+    "BTCUSDT",
+    0.001,                 // quantity
+    90000.0,               // price (0.0 for market orders)
+    None,                  // stop price
+    OrderSide::Buy,
+    OrderType::Limit,      // Limit, Market, StopLoss, StopLossLimit, TakeProfit,
+                           // TakeProfitLimit, LimitMaker
+    TimeInForce::GTC,      // GTC, IOC, FOK
+    None,                  // client order id
+    params,
+)?;
+```
+
+- `test_*` methods (`test_limit_buy`, `test_custom_order`, ...) validate the order without
+  sending it to the matching engine.
+- `cancel_replace_order(CancelReplaceRequest { .. })` cancels an order and places a new
+  one atomically; `amend_order_keep_priority(..)` reduces an order's quantity in place.
+- `get_account_commission`, `get_my_filters`, `get_order_rate_limits`,
+  `get_prevented_matches`, `get_allocations`, `get_order_amendments` cover the rest of the
+  account endpoints.
+
+Order responses (`model::Transaction`) include `status`, `executed_qty`,
+`cummulative_quote_qty`, `fills`, and when relevant `expiry_reason`,
+`quote_notional_limit`, `prevented_matches`, `used_sor`, `working_floor`.
+
+## 7. Spot: order lists and Smart Order Routing
+
+An order list ties several orders together. Each order is an `OrderListLeg`; set only the
+fields that order needs and leave the rest to `..Default::default()`.
+
+| Method | Request | Meaning |
+| --- | --- | --- |
+| `new_oco_order_list` | `OcoOrderListRequest { symbol, side, quantity, above, below, .. }` | one cancels the other |
+| `new_oto_order_list` | `OtoOrderListRequest { symbol, working, pending, .. }` | pending is placed when working fills |
+| `new_otoco_order_list` | `OtocoOrderListRequest { symbol, working, pending_side, pending_quantity, pending_above, pending_below, .. }` | working fills, then an OCO |
+| `new_opo_order_list` | `OpoOrderListRequest { symbol, working, pending, .. }` | like OTO, pending is funded by what working receives: no pending quantity |
+| `new_opoco_order_list` | `OpocoOrderListRequest { symbol, working, pending_side, pending_above, pending_below, .. }` | like OTOCO, funded by working |
+
+Each request also has `list_client_order_id`, `new_order_resp_type` and
+`self_trade_prevention_mode`, all `Option`. `OrderListLeg` fields: `order_type`, `side`,
+`quantity`, `price`, `stop_price`, `trailing_delta`, `time_in_force`, `client_order_id`,
+`iceberg_qty`, `strategy_id`, `strategy_type`, `peg_price_type`, `peg_offset_type`,
+`peg_offset_value`, `quote_notional_limit`.
+
+```rust
+let list = account.new_opo_order_list(OpoOrderListRequest {
+    symbol: "BTCUSDT".into(),
+    working: OrderListLeg {
+        order_type: Some(OrderType::Limit),
+        side: Some(OrderSide::Buy),
+        price: Some(90000.0),
+        quantity: Some(0.001),
+        time_in_force: Some(TimeInForce::GTC),
+        ..Default::default()
+    },
+    pending: OrderListLeg {
+        order_type: Some(OrderType::Limit),
+        side: Some(OrderSide::Sell),
+        price: Some(120000.0),
+        time_in_force: Some(TimeInForce::GTC),
+        ..Default::default()
+    },
+    list_client_order_id: None,
+    new_order_resp_type: None,
+    self_trade_prevention_mode: None,
+})?;
+account.get_order_list(list.order_list_id as u64)?;
+account.cancel_order_list("BTCUSDT", Some(list.order_list_id as u64), None)?;
+```
+
+Binance reports an OPO list with `contingency_type` `"OTO"`.
+
+Smart Order Routing, for symbols listed under `sors` in the exchange information; only
+`Limit` and `Market`:
+
+```rust
+let mut order = SorOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit, 0.5);
+order.price = Some(31000.0);
+order.time_in_force = Some(TimeInForce::GTC);
+account.test_sor_order(order.clone())?;
+let placed = account.sor_order(order)?;      // fills carry match_type and alloc_id
+```
+
+## 8. USDⓈ-M futures: market data
+
+```rust
+use binance::api::*;
+use binance::futures::general::FuturesGeneral;
+use binance::futures::market::FuturesMarket;
+
+let general: FuturesGeneral = Binance::new(None, None);
+let market: FuturesMarket = Binance::new(None, None);
+
+let info = general.exchange_info()?;                    // symbols, filters, contract types
+let price = market.get_price_v2("BTCUSDT")?;            // price and its time
+let mark = market.get_mark_price("BTCUSDT")?;           // mark price, funding rate
+let book = market.get_depth("BTCUSDT")?;
+let klines = market.get_klines("BTCUSDT", "5m", 100, None, None)?;
+let funding = market.get_funding_rate_history("BTCUSDT".to_string(), None, None, 10)?;
+let oi = market.open_interest("BTCUSDT")?;
+let schedule = market.get_trading_schedule()?;          // TradFi sessions
+```
+
+Also: continuous / index price / mark price / premium index klines, long-short ratios,
+taker volume, basis, index constituents, insurance fund, ADL risk, delivery prices.
+
+## 9. USDⓈ-M futures: orders
+
+```rust
+use binance::api::*;
+use binance::account::OrderSide;
+use binance::futures::account::*;
+
+let account: FuturesAccount = Binance::new(Some(key), Some(secret));
+
+// Shortcuts
+account.market_buy("BTCUSDT", 0.003)?;
+account.limit_sell("BTCUSDT", 0.003, 120000.0, TimeInForce::GTC)?;
+
+// Full control
+let mut order = CustomOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit);
+order.qty = Some(0.003);
+order.price = Some(90000.0);
+order.time_in_force = Some(TimeInForce::GTC);   // GTC, IOC, FOK, GTX (post only), GTD, RPI
+order.reduce_only = Some(false);
+account.test_order(order.clone())?;             // validate only
+let placed = account.custom_order(order)?;      // returns futures::model::Transaction
+
+account.order_status("BTCUSDT", placed.order_id)?;
+account.cancel_order("BTCUSDT", placed.order_id)?;
+```
+
+`CustomOrderRequest` fields (all optional except symbol, side, type): `position_side`,
+`time_in_force`, `qty`, `reduce_only`, `price`, `stop_price`, `close_position`,
+`activation_price`, `callback_rate`, `working_type`, `price_protect`,
+`new_client_order_id`, `client_algo_id`, `good_till_date`, `price_match`,
+`self_trade_prevention_mode`, `new_order_resp_type`.
+
+**Conditional orders** (`Stop`, `StopMarket`, `TakeProfit`, `TakeProfitMarket`,
+`TrailingStopMarket`) are handled by Binance's Algo service and must go through
+`custom_algo_order`; `custom_order` refuses them:
+
+```rust
+let mut stop = CustomOrderRequest::new("BTCUSDT", OrderSide::Sell, OrderType::StopMarket);
+stop.stop_price = Some(80000.0);        // trigger price
+stop.close_position = Some(true);       // or stop.qty = Some(..)
+let algo = account.custom_algo_order(stop)?;      // futures::model::AlgoOrder
+account.get_open_algo_orders("BTCUSDT".to_string())?;
+account.cancel_algo_order(algo.algo_id)?;
+```
+
+**Batches** take 1 to 5 orders and return one entry per order, either the order or its
+error:
+
+```rust
+use binance::futures::model::{BatchModifyResponse, BatchOrderResponse};
+
+for response in account.custom_batch_orders(vec![order_a, order_b])? {
+    match response {
+        BatchOrderResponse::Order(order) => println!("placed {}", order.order_id),
+        BatchOrderResponse::Error { code, msg } => println!("rejected {} {}", code, msg),
+    }
+}
+
+let responses = account.modify_batch_orders(vec![ModifyOrderRequest {
+    symbol: "BTCUSDT".into(),
+    side: OrderSide::Buy,
+    order_id: Some(order_id),
+    orig_client_order_id: None,
+    quantity: 0.004,
+    price: Some(89000.0),
+    price_match: None,
+    modify_id: None,
+    reduce_only: None,
+}])?;                                    // Vec<BatchModifyResponse>
+account.cancel_batch_orders("BTCUSDT", &[order_id])?;
+```
+
+**Account and positions**: `account_information_v3()`, `account_balance_v3()`,
+`position_information_v3(symbol)`, `get_account_config()`, `get_symbol_config(symbol)`,
+`get_leverage_brackets(symbol)`, `get_commission_rate(symbol)`, `get_income(IncomeRequest)`,
+`get_user_trades(..)`, `get_all_orders(..)`, `get_force_orders(..)`.
+
+**Settings**: `change_initial_leverage(symbol, leverage)`,
+`change_margin_type(symbol, isolated)`, `change_position_margin(..)`,
+`change_position_mode(dual_side)`, `change_multi_assets_margin(bool)`, `set_fee_burn(bool)`.
+In hedge mode set `position_side` (`PositionSide::Long` / `Short`) on every order.
+
+**Other**: convert in the futures wallet (`get_convert_pairs`, `get_convert_quote`,
+`accept_convert_quote`, `get_convert_order_status`), history downloads
+(`get_order_history_download_id(start, end)` then `get_order_history_download_link(id)`,
+same for `trade` and `income`), `get_pm_account_info(asset)`.
+
+## 10. TradFi perpetuals
+
+Binance lists perpetual contracts on stocks and ETFs (`TSLAUSDT`, `NVDAUSDT`, `SPYUSDT`),
+commodities (`XAUUSDT` gold, `XAGUSDT` silver), FX and Asian equities on USDⓈ-M futures.
+They are ordinary futures symbols, margined and settled in USDT: every `FuturesMarket` and
+`FuturesAccount` method works on them exactly as on `BTCUSDT`. There is no separate client.
+
+What is different:
+
+1. **Identification.** The contract type is `TRADIFI_PERPETUAL` (Binance's spelling, with
+   an extra I). `Symbol::is_tradfi()` tests it. `underlying_type` names the market:
+   `EQUITY`, `COMMODITY`, `FX`, `HK_EQUITY`, `KR_EQUITY`, `CN_EQUITY`, `TW_EQUITY`,
+   `PREMARKET`.
+2. **Trading sessions.** `FuturesMarket::get_trading_schedule()` returns, per market, the
+   sessions of the coming days: `PRE_MARKET`, `REGULAR`, `AFTER_MARKET`, `OVERNIGHT`,
+   `NO_TRADING`. Check the current session before trading; outside `REGULAR` liquidity
+   is thinner, and orders may be restricted during `NO_TRADING`. The websocket stream
+   `tradingSession` pushes a `TradingSession` event when a market changes session.
+3. **Leverage caps are low**: 5x on equities, higher on commodities. If the symbol's
+   leverage on the account is above the cap, no position is allowed and orders fail with
+   `-2027 Exceeded the maximum allowable position at current leverage`. Read the cap with
+   `get_leverage_brackets(symbol)` (first bracket's `initial_leverage`) and set it with
+   `change_initial_leverage(symbol, leverage)`.
+4. **Price band.** Limit prices must be within 3% of the mark price (`PERCENT_PRICE`
+   filter, multipliers 0.97 and 1.03); crypto contracts allow more.
+5. **Agreement.** The account must have signed the TradFi-Perps agreement once, on the
+   website or with `FuturesAccount::sign_tradfi_perps_agreement()`.
+6. **Funding.** Dividends appear as income type `SPECIAL_FUNDING_FEE`
+   (`IncomeType::SPECIAL_FUNDING_FEE`).
+
+Complete flow:
+
+```rust
+use binance::account::OrderSide;
+use binance::api::Binance;
+use binance::config::Config;
+use binance::futures::account::{CustomOrderRequest, FuturesAccount, OrderType, TimeInForce};
+use binance::futures::general::FuturesGeneral;
+use binance::futures::market::FuturesMarket;
+
+let config = Config::demo();                 // Config::default() for live trading
+let general: FuturesGeneral = Binance::new_with_config(None, None, &config);
+let market: FuturesMarket = Binance::new_with_config(None, None, &config);
+let account: FuturesAccount = Binance::new_with_config(Some(key), Some(secret), &config);
+
+// 1. Find TradFi contracts
+let info = general.exchange_info()?;
+let tradfi: Vec<_> = info.symbols.iter().filter(|s| s.is_tradfi()).collect();
+let symbol = info.symbols.iter().find(|s| s.symbol == "TSLAUSDT").unwrap();
+
+// 2. Is the market open?
+let now = general.get_server_time()?.server_time;
+let schedule = market.get_trading_schedule()?;
+let session = schedule.market_schedules["EQUITY"]
+    .sessions
+    .iter()
+    .find(|s| s.start_time <= now && now < s.end_time)
+    .map(|s| s.session_type.clone());        // Some("REGULAR"), Some("PRE_MARKET"), ...
+
+// 3. Price, and sizes rounded to the symbol's precision
+let price = market.get_price_v2("TSLAUSDT")?.price;
+let step = 10f64.powi(-(symbol.quantity_precision as i32));
+let qty = (50.0 / price / step).ceil() * step;          // about 50 USDT worth
+
+// 4. Leverage within the cap
+let cap = account.get_leverage_brackets("TSLAUSDT".to_string())?[0].brackets[0].initial_leverage;
+account.change_initial_leverage("TSLAUSDT", cap.min(5) as u8)?;
+
+// 5. Limit order within the 3% band
+let mut order = CustomOrderRequest::new("TSLAUSDT", OrderSide::Buy, OrderType::Limit);
+order.qty = Some(qty);
+order.price = Some((price * 0.98 * 100.0).floor() / 100.0);
+order.time_in_force = Some(TimeInForce::GTC);
+let placed = account.custom_order(order)?;
+account.cancel_order("TSLAUSDT", placed.order_id)?;
+
+// 6. Market order with a stop loss, then close
+account.market_buy("TSLAUSDT", qty)?;
+let mut stop = CustomOrderRequest::new("TSLAUSDT", OrderSide::Sell, OrderType::StopMarket);
+stop.stop_price = Some((price * 0.98 * 100.0).floor() / 100.0);
+stop.close_position = Some(true);
+let stop = account.custom_algo_order(stop)?;
+
+let positions = account.position_information_v3("TSLAUSDT".to_string())?;
+
+account.cancel_algo_order(stop.algo_id)?;
+let mut close = CustomOrderRequest::new("TSLAUSDT", OrderSide::Sell, OrderType::Market);
+close.qty = Some(qty);
+close.reduce_only = Some(true);
+account.custom_order(close)?;
+```
+
+The runnable version is examples/binance_futures_tradfi.rs.
+
+## 11. Websockets
+
+Both websocket types work the same way: create it with a handler closure, connect, then
+run `event_loop(&keep_running)`, which blocks and calls the handler for each event until
+the `AtomicBool` is set to false (the loop then returns an error saying it was closed) or
+the connection ends. Run it on its own thread if the program has other work.
+
+### Spot streams
+
+```rust
+use binance::websockets::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+let keep_running = AtomicBool::new(true);
+let mut ws = WebSockets::new(|event: WebsocketEvent| {
+    match event {
+        WebsocketEvent::Trade(t) => println!("{} {} @ {}", t.symbol, t.qty, t.price),
+        WebsocketEvent::Kline(k) => println!("close {}", k.kline.close),
+        WebsocketEvent::DepthOrderBook(d) => println!("{} bids", d.bids.len()),
+        WebsocketEvent::ServerShutdown(_) => keep_running.store(false, Ordering::Relaxed),
+        _ => (),
+    }
+    Ok(())
+});
+ws.connect("btcusdt@trade")?;
+// or several: ws.connect_multiple_streams(&["btcusdt@trade".into(), "ethusdt@kline_1m".into()])?;
+// or another host: ws.connect_with_config("btcusdt@trade", &Config::demo())?;
+ws.event_loop(&keep_running)?;
+ws.disconnect()?;
+```
+
+Stream names: `<symbol>@trade`, `@aggTrade`, `@blockTrade`, `@kline_<interval>`, `@depth`,
+`@depth<levels>`, `@bookTicker`, `@ticker`, `@ticker_<window>`, `!ticker@arr`.
+
+`WebsocketEvent` variants: `AggrTrades`, `Trade`, `BlockTrade`, `OrderBook`, `DayTicker`,
+`DayTickerAll`, `WindowTicker`, `WindowTickerAll`, `Kline`, `DepthOrderBook`, `BookTicker`,
+and for the account `OrderTrade` (`executionReport`), `OutboundAccountPosition`,
+`SpotBalanceUpdate`, `ListStatus`, `ExternalLockUpdate`, `EventStreamTerminated`,
+`ListenKeyExpired`, `ServerShutdown`.
+
+### Spot account events
+
+The user data stream is a signed subscription on the WebSocket API; no listen key.
+
+```rust
+let config = Config::default();
+let filter = UserDataStreamFilter {
+    event_types: vec!["executionReport".into()],      // e
+    symbols: vec!["BTCUSDT".into()],                  // s
+    execution_types: vec!["TRADE".into()],            // x: NEW, TRADE, CANCELED, ...
+    ..Default::default()                              // assets (a)
+};
+ws.connect_user_data_stream_with_filter(key, secret, &config, &filter)?;
+// without a filter: ws.connect_user_data_stream(key, secret, &config)?;
+ws.event_loop(&keep_running)?;
+```
+
+Within a filter key values are ORed; keys are ANDed; a key that does not apply to an event
+type lets it through. `OrderTrade` carries `execution_type`, `order_status`, `side`,
+`price`, `qty`, and when present `expiry_reason`, `quote_notional_limit`,
+`effective_self_trade_prevention_mode`.
+
+### Futures streams
+
+```rust
+use binance::futures::websockets::*;
+
+let mut ws = FuturesWebSockets::new(|event: FuturesWebsocketEvent| {
+    if let FuturesWebsocketEvent::MarkPrice(m) = event {
+        println!("{} mark {}", m.symbol, m.mark_price);
+    }
+    Ok(())
+});
+ws.connect(&FuturesMarket::USDM, "btcusdt@markPrice")?;
+ws.event_loop(&keep_running)?;
+```
+
+`FuturesMarket` is `USDM`, `COINM`, `Vanilla` or their `...Testnet` variants (the testnet
+hosts also serve Demo Trading). Binance delivers each USDⓈ-M stream on one path only:
+`/public` (book ticker, depth, RPI depth), `/market` (all other public streams) or
+`/private` (account). `connect` picks the path from the stream name;
+`connect_multiple_streams` picks it from the first stream, so do not mix paths in one
+connection. `connect_with_route` sets it explicitly.
+
+Stream names: `<symbol>@aggTrade`, `@markPrice`, `@kline_<interval>`, `@ticker`,
+`@miniTicker`, `@bookTicker`, `@depth`, `@rpiDepth@500ms`, `@forceOrder`,
+`@compositeIndex`, `!markPrice@arr`, `!ticker@arr`, `!miniTicker@arr`, `!forceOrder@arr`,
+`!contractInfo`, `!assetIndex@arr`, `tradingSession`.
+
+`FuturesWebsocketEvent` variants: market data `AggrTrades`, `Trade`, `OrderBook`,
+`DepthOrderBook`, `BookTicker`, `DayTicker`, `DayTickerAll`, `MiniTicker`, `MiniTickerAll`,
+`MarkPrice`, `MarkPriceAll`, `IndexPrice`, `Kline`, `ContinuousKline`, `IndexKline`,
+`Liquidation`, `CompositeIndex`, `ContractInfo`, `AssetIndex`, `AssetIndexAll`,
+`TradingSession`; account `AccountUpdate`, `OrderTrade`, `TradeLite`, `AlgoUpdate`,
+`MarginCall`, `AccountConfigUpdate`, `ConditionalOrderTriggerReject`, `StrategyUpdate`,
+`GridUpdate`, `UserDataStreamExpiredEvent`.
+
+### Futures account events
+
+```rust
+use binance::futures::userstream::FuturesUserStream;
+
+let user_stream: FuturesUserStream = Binance::new(Some(key), None);
+let listen_key = user_stream.start()?.listen_key;
+ws.connect(&FuturesMarket::USDM, &listen_key)?;      // goes to /private
+// call user_stream.keep_alive(&listen_key) at least every 60 minutes
+```
+
+## 12. Limits and gotchas
+
+- No async API, no automatic reconnection of websockets, no local order book maintenance,
+  no rate limit tracking. The caller handles those.
+- Only USDⓈ-M futures have REST clients. COIN-M futures and options are only reachable as
+  websocket hosts.
+- A signed request fails with `-1021` when the local clock is off by more than
+  `recv_window`; raise it with `Config::set_recv_window` or fix the clock.
+- `Display` of a Binance error hides the code: print errors with `{:?}`.
+- Order methods never retry. After a network error on an order request, query the order by
+  client order id before sending it again.
+- Quantities and prices are sent with Rust's default `f64` formatting: round them to the
+  symbol's step first (`0.1 + 0.2` would be sent as `0.30000000000000004`).
+- Two different types are called `FuturesMarket`: the REST client
+  `binance::futures::market::FuturesMarket` and the websocket market selector
+  `binance::futures::websockets::FuturesMarket` (`USDM`, `COINM`, ...). When a file needs
+  both, import one under another name: `use binance::futures::websockets::FuturesMarket as
+  WsMarket;`.
+- Futures `custom_order`, `custom_batch_orders` and `test_order` reject conditional order
+  types locally; use `custom_algo_order`.
+- TradFi: lower the leverage before the first order (`-2027` otherwise) and keep limit
+  prices within 3% of the mark price.
+
+## 13. API keys, signing and headers
+
+Binance accepts three kinds of API keys. The key type is a `Config` setting and decides how
+the `secret_key` passed to a client is read:
+
+| `KeyType` | `secret_key` is | signature |
+| --- | --- | --- |
+| `Hmac` (default) | the API secret string | hex HMAC-SHA256 |
+| `Rsa` | PKCS#8 PEM private key (`-----BEGIN PRIVATE KEY-----`) | base64 RSASSA-PKCS1-v1_5 SHA-256 |
+| `Ed25519` | PKCS#8 PEM private key | base64 Ed25519 |
+
+```rust
+use binance::signer::KeyType;
+
+let pem = std::fs::read_to_string("ed25519-private.pem")?;
+let config = Config::default().set_key_type(KeyType::Ed25519);
+let account: Account = Binance::new_with_config(Some(key), Some(pem), &config);
+```
+
+Base64 signatures are percent-encoded in REST URLs automatically. The WebSocket API user
+data stream subscription honors the same setting (`ws.connect_user_data_stream(key, pem,
+&config)`), or takes a `binance::signer::Signer` directly through
+`connect_user_data_stream_with_signer`. A key that fails to parse does not fail client
+construction; the first signed call returns the parse error.
+
+Extra HTTP headers, for example `X-MBX-TIME-UNIT: MICROSECOND` for microsecond timestamps,
+are added with `Config::set_header(name, value)` and sent with every REST request of every
+client built from that `Config`. Setting a header twice replaces the first value.
+
+`Config::set_proxy("http://user:pass@host:8080")` (or `socks5://...`) routes REST requests
+through a proxy; without it reqwest honors `HTTP_PROXY`/`HTTPS_PROXY`. Websocket connections
+do not use the proxy. Examples: examples/binance-rsa-keys.rs, examples/binance-Ed25519-keys.rs,
+examples/custom-headers-request.rs, examples/binance-proxy.rs.
+
+## 14. Portfolio Margin
+
+`binance::portfolio_margin::account::PortfolioMargin` (`papi.binance.com`) is one account
+trading USDⓈ-M futures (`um_*` methods), COIN-M futures (`cm_*`) and cross margin
+(`margin_*`) against a shared collateral pool. Build it like any other client:
+`let pm: PortfolioMargin = Binance::new(Some(key), Some(secret));`.
+
+- UM and CM orders take the futures `CustomOrderRequest`. `LIMIT`/`MARKET` go through
+  `um_order` / `cm_order`; conditional types (`STOP`, `STOP_MARKET`, `TAKE_PROFIT`,
+  `TAKE_PROFIT_MARKET`, `TRAILING_STOP_MARKET`) through `um_algo_order` (Algo service,
+  `AlgoOrder` response) or `cm_conditional_order` (`strategyType`, `ConditionalOrder`
+  response). The wrong method refuses the request locally.
+- Margin orders take `MarginOrderRequest` (spot order types) with an optional
+  `SideEffectType` (`NO_SIDE_EFFECT`, `MARGIN_BUY`, `AUTO_REPAY`, `AUTO_BORROW_REPAY`);
+  margin OCOs take `MarginOcoRequest`.
+- Funding: `margin_borrow`, `margin_repay`, `margin_max_borrowable`, `margin_max_withdraw`,
+  `bnb_transfer`, `fund_auto_collection`, `fund_collection_by_asset`,
+  `change_auto_repay_futures_status`, `repay_futures_negative_balance`.
+- Account: `account_information` (`uni_mmr`, `account_equity`, `account_status`),
+  `account_balance` / `asset_balance`, `um_account`, `cm_account`, `um_position_risk`,
+  `cm_position_risk`, leverage and position mode setters, trades, income, commission rate,
+  leverage brackets, order rate limits.
+- User data stream: `start_user_data_stream` returns a listen key for
+  `wss://fstream.binance.com/pm/ws/<listenKey>`.
+
+Client order ids get the futures broker prefix on UM/CM orders and the spot prefix on margin
+orders, like the standalone clients. Demo Trading does not offer Portfolio Margin.
+
+## 15. Method reference
+
+Every public method, grouped by struct. `S`, `F`, `L`, ... are generic parameters: `S` is
+usually `Into<String>`, optional ones `Into<Option<T>>`. All methods take `&self`.
+
+### binance::general::General
+
+Spot: connectivity and exchange information. Source: src/general.rs
+
+- `ping() -> Result<String>`
+- `get_server_time() -> Result<ServerTime>`
+- `exchange_info() -> Result<ExchangeInformation>`
+- `exchange_info_with_params(symbols: Option<&[S]>, symbol_status: T, show_permission_sets: P) -> Result<ExchangeInformation>`
+  Exchange information filtered by symbol(s) and/or symbol status.
+- `get_symbol_info(symbol: S) -> Result<Symbol>`
+
+### binance::market::Market
+
+Spot: market data (no API key needed, except historical trades). Source: src/market.rs
+
+- `get_depth(symbol: S) -> Result<OrderBook>`
+- `get_custom_depth(symbol: S, depth: u64) -> Result<OrderBook>`
+- `get_all_prices() -> Result<Prices>`
+- `get_price(symbol: S) -> Result<SymbolPrice>`
+- `get_average_price(symbol: S) -> Result<AveragePrice>`
+- `get_all_book_tickers() -> Result<BookTickers>`
+- `get_book_ticker(symbol: S) -> Result<Tickers>`
+- `get_24h_price_stats(symbol: S) -> Result<PriceStats>`
+- `get_all_24h_price_stats() -> Result<Vec<PriceStats>>`
+- `get_agg_trades(symbol: S1, from_id: S2, start_time: S3, end_time: S4, limit: S5) -> Result<Vec<AggTrade>>`
+  Get aggregated historical trades.
+- `get_klines(symbol: S1, interval: S2, limit: S3, start_time: S4, end_time: S5) -> Result<KlineSummaries>`
+- `get_trades(symbol: S, limit: L) -> Result<Vec<Trade>>`
+  Recent trades for a symbol (`GET /api/v3/trades`). `limit` defaults to 500, max 1000.
+- `get_historical_trades(symbol: S, from_id: F, limit: L) -> Result<Vec<Trade>>`
+  Older trades (`GET /api/v3/historicalTrades`). Requires an API key.
+- `get_ui_klines(symbol: S1, interval: S2, limit: S3, start_time: S4, end_time: S5, time_zone: S6) -> Result<KlineSummaries>`
+  Klines optimised for presentation (`GET /api/v3/uiKlines`).
+- `get_trading_day_ticker(symbol: S, time_zone: T, mini: bool) -> Result<TickerStats>`
+  Price change statistics for a trading day (`GET /api/v3/ticker/tradingDay`).
+- `get_trading_day_tickers(symbols: &[S], time_zone: T, mini: bool) -> Result<Vec<TickerStats>>`
+  Trading day statistics for several symbols at once (max 100).
+- `get_rolling_window_ticker(symbol: S, window_size: W, mini: bool) -> Result<TickerStats>`
+  Rolling window price change statistics (`GET /api/v3/ticker`).
+- `get_rolling_window_tickers(symbols: &[S], window_size: W, mini: bool) -> Result<Vec<TickerStats>>`
+  Rolling window statistics for several symbols at once (max 100).
+- `get_execution_rules(symbol: S) -> Result<ExecutionRules>`
+  Execution rules (`GET /api/v3/executionRules`) of one symbol, or of every symbol when `None`.
+- `get_execution_rules_by_status(symbol_status: S) -> Result<ExecutionRules>`
+  Execution rules of every symbol in the given trading status (`TRADING`, `HALT`, `BREAK`, `CANCEL_ONLY`).
+- `get_reference_price(symbol: S) -> Result<ReferencePrice>`
+  Reference price of a symbol (`GET /api/v3/referencePrice`).
+- `get_reference_price_calculation(symbol: S) -> Result<ReferencePriceCalculation>`
+  How the reference price of a symbol is calculated (`GET /api/v3/referencePrice/calculation`).
+- `get_historical_block_trades(symbol: S, from_id: u64, limit: L) -> Result<Vec<BlockTrade>>`
+  Block trades (`GET /api/v3/historicalBlockTrades`), starting at block trade id `from_id`. `limit` defaults to 500, maximum 1000.
+
+### binance::account::Account
+
+Spot: account and trading (signed). Source: src/account.rs
+
+- `get_account() -> Result<AccountInformation>`
+- `get_account_with_params(omit_zero_balances: bool) -> Result<AccountInformation>`
+  Account information, optionally omitting zero balances (`omitZeroBalances=true`).
+- `get_account_commission(symbol: S) -> Result<AccountCommission>`
+  Current commission rates for a symbol (`GET /api/v3/account/commission`).
+- `get_my_filters(symbol: S) -> Result<MyFilters>`
+  Filters relevant to this account on a symbol (`GET /api/v3/myFilters`).
+- `get_order_rate_limits() -> Result<Vec<OrderRateLimit>>`
+  Unfilled order count for all intervals (`GET /api/v3/rateLimit/order`).
+- `get_prevented_matches(symbol: S, prevented_match_id: P, order_id: O, from_prevented_match_id: F, limit: L) -> Result<Vec<PreventedMatch>>`
+  Orders that expired because of self-trade prevention (`GET /api/v3/myPreventedMatches`).
+- `get_allocations(symbol: S, start_time: T1, end_time: T2, from_allocation_id: F, limit: L, order_id: O) -> Result<Vec<Allocation>>`
+  Allocations resulting from SOR order placement (`GET /api/v3/myAllocations`).
+- `get_all_orders(symbol: S, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<Order>>`
+  All orders (active, canceled, filled) for a symbol (`GET /api/v3/allOrders`).
+- `get_balance(asset: S) -> Result<Balance>`
+- `get_open_orders(symbol: S) -> Result<Vec<Order>>`
+- `get_all_open_orders() -> Result<Vec<Order>>`
+- `cancel_all_open_orders(symbol: S) -> Result<Vec<OrderCanceled>>`
+- `order_status(symbol: S, order_id: u64) -> Result<Order>`
+- `order_status_with_client_id(symbol: S, orig_client_order_id: String) -> Result<Order>`
+  Check an order's status by its client order id.
+- `test_order_status(symbol: S, order_id: u64) -> Result<()>`
+  Place a test status order
+- `limit_buy(symbol: S, qty: F, price: f64) -> Result<Transaction>`
+- `test_limit_buy(symbol: S, qty: F, price: f64) -> Result<()>`
+  Place a test limit order - BUY
+- `limit_sell(symbol: S, qty: F, price: f64) -> Result<Transaction>`
+- `test_limit_sell(symbol: S, qty: F, price: f64) -> Result<()>`
+  Place a test LIMIT order - SELL
+- `market_buy(symbol: S, qty: F) -> Result<Transaction>`
+- `test_market_buy(symbol: S, qty: F) -> Result<()>`
+  Place a test MARKET order - BUY
+- `market_buy_using_quote_quantity(symbol: S, quote_order_qty: F) -> Result<Transaction>`
+- `test_market_buy_using_quote_quantity(symbol: S, quote_order_qty: F) -> Result<()>`
+  Place a test MARKET order with quote quantity - BUY
+- `market_sell(symbol: S, qty: F) -> Result<Transaction>`
+- `test_market_sell(symbol: S, qty: F) -> Result<()>`
+  Place a test MARKET order - SELL
+- `market_sell_using_quote_quantity(symbol: S, quote_order_qty: F) -> Result<Transaction>`
+- `test_market_sell_using_quote_quantity(symbol: S, quote_order_qty: F) -> Result<()>`
+  Place a test MARKET order with quote quantity - SELL
+- `stop_limit_buy_order(symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce) -> Result<Transaction>`
+  Create a stop limit buy order for the given symbol, price and stop price. Returning a `Transaction` value with the same parameters sent on the order.
+- `test_stop_limit_buy_order(symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce) -> Result<()>`
+  Create a stop limit buy test order for the given symbol, price and stop price. Returning a `Transaction` value with the same parameters sent on the order.
+- `stop_limit_sell_order(symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce) -> Result<Transaction>`
+  Create a stop limit sell order for the given symbol, price and stop price. Returning a `Transaction` value with the same parameters sent on the order.
+- `test_stop_limit_sell_order(symbol: S, qty: F, price: f64, stop_price: f64, time_in_force: TimeInForce) -> Result<()>`
+  Create a stop limit sell order for the given symbol, price and stop price. Returning a `Transaction` value with the same parameters sent on the order.
+- `custom_order(symbol: S, qty: F, price: f64, stop_price: Option<f64>, order_side: OrderSide, order_type: OrderType, time_in_force: TimeInForce, new_client_order_id: Option<String>) -> Result<Transaction>`
+  Place a custom order
+- `custom_order_with_params(symbol: S, qty: F, price: f64, stop_price: Option<f64>, order_side: OrderSide, order_type: OrderType, time_in_force: TimeInForce, new_client_order_id: Option<String>, request_params: BTreeMap<String, String>) -> Result<Transaction>`
+  Place a custom order
+- `test_custom_order(symbol: S, qty: F, price: f64, stop_price: Option<f64>, order_side: OrderSide, order_type: OrderType, time_in_force: TimeInForce, new_client_order_id: Option<String>) -> Result<()>`
+  Place a test custom order
+- `cancel_order(symbol: S, order_id: u64) -> Result<OrderCanceled>`
+- `cancel_order_with_client_id(symbol: S, orig_client_order_id: String) -> Result<OrderCanceled>`
+- `cancel_order_with_client_id_rs() `
+- `test_cancel_order(symbol: S, order_id: u64) -> Result<()>`
+  Place a test cancel order
+- `cancel_replace_order(req: CancelReplaceRequest) -> Result<CancelReplaceResponse>`
+  Cancel an existing order and immediately place a new one (`POST /api/v3/order/cancelReplace`).
+- `cancel_replace_order_with_params(req: CancelReplaceRequest, request_params: BTreeMap<String, String>) -> Result<CancelReplaceResponse>`
+  Same as `Account::cancel_replace_order` with extra raw request parameters.
+- `amend_order_keep_priority(symbol: S, order_id: O, orig_client_order_id: C, new_qty: f64, new_client_order_id: N) -> Result<AmendKeepPriorityResponse>`
+  Reduce the quantity of an open order while keeping its queue priority (`PUT /api/v3/order/amend/keepPriority`).
+- `get_order_amendments(symbol: S, order_id: u64, from_execution_id: F, limit: L) -> Result<Vec<SpotOrderAmendment>>`
+  Amendments made to an order (`GET /api/v3/order/amendments`).
+- `new_oco_order_list(req: OcoOrderListRequest) -> Result<OrderList>`
+  Place an OCO order list (`POST /api/v3/orderList/oco`).
+- `new_oto_order_list(req: OtoOrderListRequest) -> Result<OrderList>`
+  Place an OTO (one-triggers-the-other) order list (`POST /api/v3/orderList/oto`).
+- `new_otoco_order_list(req: OtocoOrderListRequest) -> Result<OrderList>`
+  Place an OTOCO (one-triggers-one-cancels-the-other) order list (`POST /api/v3/orderList/otoco`).
+- `new_opo_order_list(req: OpoOrderListRequest) -> Result<OrderList>`
+  Place an OPO (one-pays-the-other) order list (`POST /api/v3/orderList/opo`).
+- `new_opoco_order_list(req: OpocoOrderListRequest) -> Result<OrderList>`
+  Place an OPOCO (one-pays-one-cancels-the-other) order list (`POST /api/v3/orderList/opoco`).
+- `sor_order(req: SorOrderRequest) -> Result<Transaction>`
+  Place an order using Smart Order Routing (`POST /api/v3/sor/order`).
+- `test_sor_order(req: SorOrderRequest) -> Result<()>`
+  Validate a Smart Order Routing order without sending it to the matching engine (`POST /api/v3/sor/order/test`).
+- `get_order_list(order_list_id: u64) -> Result<OrderList>`
+  Query an order list by `orderListId` (`GET /api/v3/orderList`).
+- `get_order_list_with_client_id(list_client_order_id: S) -> Result<OrderList>`
+  Query an order list by its `listClientOrderId` (`GET /api/v3/orderList`).
+- `get_all_order_lists(from_id: F, start_time: T1, end_time: T2, limit: L) -> Result<Vec<OrderList>>`
+  All order lists (`GET /api/v3/allOrderList`).
+- `get_open_order_lists() -> Result<Vec<OrderList>>`
+  Currently open order lists (`GET /api/v3/openOrderList`).
+- `cancel_order_list(symbol: S, order_list_id: O, list_client_order_id: C) -> Result<OrderList>`
+  Cancel an entire order list (`DELETE /api/v3/orderList`).
+- `trade_history_with_params(symbol: S, order_id: O, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<TradeHistory>>`
+  Account trade list with all supported filters (`GET /api/v3/myTrades`).
+- `trade_history(symbol: S) -> Result<Vec<TradeHistory>>`
+- `trade_history_from(symbol: S, start_time: u64) -> Result<Vec<TradeHistory>>`
+- `trade_history_from_to(symbol: S, start_time: u64, end_time: u64) -> Result<Vec<TradeHistory>>`
+
+### binance::savings::Savings
+
+Wallet (SAPI): coins, deposit address, transfers (signed). Source: src/savings.rs
+
+- `get_all_coins() -> Result<Vec<CoinInfo>>`
+  Get all coins available for deposit and withdrawal
+- `asset_detail(asset: Option<String>) -> Result<BTreeMap<String, AssetDetail>>`
+  Fetch details of assets supported on Binance.
+- `deposit_address(coin: S, network: Option<String>) -> Result<DepositAddress>`
+  Fetch deposit address with network.
+- `transfer_funds(asset: S, amount: f64, transfer_type: SpotFuturesTransferType) -> Result<TransactionId>`
+
+### binance::userstream::UserStream
+
+Spot: legacy listenKey user stream (retired by Binance). Source: src/userstream.rs
+
+- `start() -> Result<UserDataStream>`
+- `keep_alive(listen_key: &str) -> Result<Success>`
+- `close(listen_key: &str) -> Result<Success>`
+
+### binance::websockets
+
+Spot: websocket streams and user data stream. Source: src/websockets.rs
+
+- `user_data_stream_subscribe_request(api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str) -> String`
+  Build the `userDataStream.subscribe.signature` request of the Spot WebSocket API.
+- `user_data_stream_subscribe_request_with_filter(api_key: &str, secret_key: &str, recv_window: u64, timestamp: u64, id: &str, filter: &UserDataStreamFilter) -> String`
+  Same as `user_data_stream_subscribe_request` with an event `filter`. The filter is part of the signed payload as compact JSON with sorted keys; an empty filter is omitted.
+- `new(handler: Callback) -> WebSockets<'a>`
+- `connect(subscription: &str) -> Result<()>`
+- `connect_with_config(subscription: &str, config: &Config) -> Result<()>`
+- `connect_multiple_streams(endpoints: &[String]) -> Result<()>`
+- `connect_user_data_stream(api_key: &str, secret_key: &str, config: &Config) -> Result<()>`
+  Subscribe to the account's user data stream through the Spot WebSocket API (`userDataStream.subscribe.signature`).
+- `connect_user_data_stream_with_filter(api_key: &str, secret_key: &str, config: &Config, filter: &UserDataStreamFilter) -> Result<()>`
+  Same as `WebSockets::connect_user_data_stream`, only delivering the events that pass `filter`.
+- `disconnect() -> Result<()>`
+- `handle_msg(msg: &str) -> Result<()>`
+- `event_loop(running: &AtomicBool) -> Result<()>`
+
+### binance::futures::general::FuturesGeneral
+
+USD-M futures: connectivity and exchange information. Source: src/futures/general.rs
+
+- `ping() -> Result<String>`
+- `set_verbose(verbose: bool) `
+- `set_testnet(testnet: bool) `
+- `get_server_time() -> Result<ServerTime>`
+- `exchange_info() -> Result<ExchangeInformation>`
+- `get_symbol_info(symbol: S) -> Result<Symbol>`
+
+### binance::futures::market::FuturesMarket
+
+USD-M futures: market data. Source: src/futures/market.rs
+
+- `get_depth(symbol: S) -> Result<OrderBook>`
+- `get_custom_depth(symbol: S, depth: u64) -> Result<OrderBook>`
+- `get_trades(symbol: S) -> Result<Trades>`
+- `get_historical_trades(symbol: S1, from_id: S2, limit: S3) -> Result<Trades>`
+  Older trades (`GET /fapi/v1/historicalTrades`). Requires an API key; only the last month of trades is available and `limit` is capped at 500 (default 100).
+- `get_agg_trades(symbol: S1, from_id: S2, start_time: S3, end_time: S4, limit: S5) -> Result<AggTrades>`
+- `get_klines(symbol: S1, interval: S2, limit: S3, start_time: S4, end_time: S5) -> Result<KlineSummaries>`
+- `get_24h_price_stats(symbol: S) -> Result<PriceStats>`
+- `get_all_24h_price_stats() -> Result<Vec<PriceStats>>`
+- `get_price(symbol: S) -> Result<SymbolPrice>`
+- `get_all_prices() -> Result<crate::model::Prices>`
+- `get_all_book_tickers() -> Result<BookTickers>`
+- `get_book_ticker(symbol: S) -> Result<Tickers>`
+- `get_mark_prices() -> Result<MarkPrices>`
+- `get_mark_price(symbol: S) -> Result<MarkPrice>`
+  Mark price, index price and funding rate of one symbol (`GET /fapi/v1/premiumIndex`).
+- `get_funding_rate_history(symbol: S, start_time: T1, end_time: T2, limit: L) -> Result<Vec<FundingRate>>`
+  Funding rate history (`GET /fapi/v1/fundingRate`), all symbols when `None`.
+- `get_funding_info() -> Result<Vec<FundingInfo>>`
+  Funding rate caps, floors and intervals for symbols with adjusted funding (`GET /fapi/v1/fundingInfo`).
+- `get_all_liquidation_orders() -> Result<LiquidationOrders>`
+  `GET /fapi/v1/allForceOrders` was removed by Binance; this call always fails. Use `crate::futures::account::FuturesAccount::get_force_orders` for the account's liquidation orders or the `<symbol>@forceOrder` / `!forceOrder@arr` streams.
+- `open_interest(symbol: S) -> Result<OpenInterest>`
+- `open_interest_statistics(symbol: S1, period: S2, limit: S3, start_time: S4, end_time: S5) -> Result<Vec<OpenInterestHist>>`
+- `get_continuous_klines(pair: S1, contract_type: crate::futures::account::ContractType, interval: S2, limit: S3, start_time: S4, end_time: S4) -> Result<KlineSummaries>`
+  Klines of a contract type on a pair (`GET /fapi/v1/continuousKlines`), e.g. `("BTCUSDT", ContractType::Perpetual, "1h", ...)`.
+- `get_index_price_klines(pair: S1, interval: S2, limit: S3, start_time: S4, end_time: S4) -> Result<KlineSummaries>`
+  Index price klines of a pair (`GET /fapi/v1/indexPriceKlines`). Only the OHLC and time fields are meaningful; volume fields are zero.
+- `get_mark_price_klines(symbol: S1, interval: S2, limit: S3, start_time: S4, end_time: S4) -> Result<KlineSummaries>`
+  Mark price klines of a symbol (`GET /fapi/v1/markPriceKlines`).
+- `get_premium_index_klines(symbol: S1, interval: S2, limit: S3, start_time: S4, end_time: S4) -> Result<KlineSummaries>`
+  Premium index klines of a symbol (`GET /fapi/v1/premiumIndexKlines`).
+- `top_long_short_account_ratio(symbol: S1, period: S2, limit: S3, start_time: S4, end_time: S5) -> Result<Vec<LongShortRatio>>`
+  Top trader long/short ratio by accounts (`GET /futures/data/topLongShortAccountRatio`). `period`: `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `12h`, `1d`; last 30 days only.
+- `top_long_short_position_ratio(symbol: S1, period: S2, limit: S3, start_time: S4, end_time: S5) -> Result<Vec<LongShortRatio>>`
+  Top trader long/short ratio by positions (`GET /futures/data/topLongShortPositionRatio`).
+- `global_long_short_account_ratio(symbol: S1, period: S2, limit: S3, start_time: S4, end_time: S5) -> Result<Vec<LongShortRatio>>`
+  Global long/short account ratio (`GET /futures/data/globalLongShortAccountRatio`).
+- `taker_long_short_ratio(symbol: S1, period: S2, limit: S3, start_time: S4, end_time: S5) -> Result<Vec<TakerLongShortRatio>>`
+  Taker buy/sell volume ratio (`GET /futures/data/takerlongshortRatio`).
+- `basis(pair: S1, contract_type: crate::futures::account::ContractType, period: S2, limit: S3, start_time: S4, end_time: S5) -> Result<Vec<Basis>>`
+  Basis between a pair's futures contract and its index (`GET /futures/data/basis`).
+- `get_insurance_balance(symbol: S) -> Result<Vec<InsuranceBalance>>`
+  Insurance fund balance snapshot (`GET /fapi/v1/insuranceBalance`).
+- `get_symbol_adl_risk(symbol: S) -> Result<Vec<AdlRisk>>`
+  ADL risk rating of a symbol (`GET /fapi/v1/symbolAdlRisk`), updated every 30 minutes.
+- `get_rpi_depth(symbol: S) -> Result<OrderBook>`
+  Order book of Retail Price Improvement orders (`GET /fapi/v1/rpiDepth`).
+- `get_index_info(symbol: S) -> Result<Vec<IndexInfo>>`
+  Composite index information (`GET /fapi/v1/indexInfo`), all indexes when `None`.
+- `get_asset_index(symbol: S) -> Result<Vec<AssetIndex>>`
+  Multi-assets mode asset index (`GET /fapi/v1/assetIndex`), all assets when `None`.
+- `get_index_constituents(symbol: S) -> Result<IndexConstituents>`
+  Index price constituents (`GET /fapi/v1/constituents`).
+- `get_delivery_price(pair: S) -> Result<Vec<DeliveryPrice>>`
+  Quarterly contract settlement prices of a pair (`GET /futures/data/delivery-price`).
+- `get_price_v2(symbol: S) -> Result<SymbolPriceV2>`
+  Latest price of one symbol with its timestamp (`GET /fapi/v2/ticker/price`).
+- `get_all_prices_v2() -> Result<Vec<SymbolPriceV2>>`
+  Latest price of every symbol with its timestamp (`GET /fapi/v2/ticker/price`).
+- `get_trading_schedule() -> Result<TradingSchedule>`
+  Trading sessions of the TradFi perpetual markets (`GET /fapi/v1/tradingSchedule`).
+
+### binance::futures::account::FuturesAccount
+
+USD-M futures: account and trading (signed). Source: src/futures/account.rs
+
+- `is_conditional() -> bool`
+  Conditional order types are handled by the Algo service (`/fapi/v1/algoOrder`) since 2025-12-09; `POST /fapi/v1/order` rejects them with error `-4120`.
+- `limit_buy(symbol: impl Into<String>, qty: impl Into<f64>, price: f64, time_in_force: TimeInForce) -> Result<Transaction>`
+- `limit_sell(symbol: impl Into<String>, qty: impl Into<f64>, price: f64, time_in_force: TimeInForce) -> Result<Transaction>`
+- `market_buy(symbol: S, qty: F) -> Result<Transaction>`
+- `market_sell(symbol: S, qty: F) -> Result<Transaction>`
+- `cancel_order(symbol: S, order_id: u64) -> Result<CanceledOrder>`
+- `cancel_order_with_client_id(symbol: S, orig_client_order_id: String) -> Result<CanceledOrder>`
+- `cancel_batch_orders(symbol: S, order_ids: &[u64]) -> Result<Vec<BatchCancelResponse>>`
+  Cancel several orders at once (`DELETE /fapi/v1/batchOrders`), max 10 ids.
+- `cancel_batch_orders_with_client_ids(symbol: S, orig_client_order_ids: &[C]) -> Result<Vec<BatchCancelResponse>>`
+  Cancel several orders by client order id (`DELETE /fapi/v1/batchOrders`), max 10 ids.
+- `countdown_cancel_all(symbol: S, countdown_time_ms: u64) -> Result<CountdownCancelAll>`
+  Cancel all open orders of a symbol after `countdown_time_ms` milliseconds unless the countdown is refreshed (`POST /fapi/v1/countdownCancelAll`). `0` cancels the timer.
+- `stop_market_close_buy(symbol: S, stop_price: F) -> Result<AlgoOrder>`
+  Place a STOP_MARKET close-all order - BUY (closes a short position).
+- `stop_market_close_sell(symbol: S, stop_price: F) -> Result<AlgoOrder>`
+  Place a STOP_MARKET close-all order - SELL (closes a long position).
+- `custom_order(order_request: CustomOrderRequest) -> Result<Transaction>`
+  Place a `LIMIT` or `MARKET` order (`POST /fapi/v1/order`).
+- `custom_order_with_params(order_request: CustomOrderRequest, request_params: BTreeMap<String, String>) -> Result<Transaction>`
+  Same as `FuturesAccount::custom_order` with extra raw request parameters.
+- `custom_algo_order(order_request: CustomOrderRequest) -> Result<AlgoOrder>`
+  Place a conditional order (`STOP`, `STOP_MARKET`, `TAKE_PROFIT`, `TAKE_PROFIT_MARKET`, `TRAILING_STOP_MARKET`) through the Algo service (`POST /fapi/v1/algoOrder`).
+- `custom_algo_order_with_params(order_request: CustomOrderRequest, request_params: BTreeMap<String, String>) -> Result<AlgoOrder>`
+  Same as `FuturesAccount::custom_algo_order` with extra raw request parameters.
+- `custom_batch_orders(order_requests: Vec<CustomOrderRequest>) -> Result<Vec<BatchOrderResponse>>`
+  Place up to 5 `LIMIT`/`MARKET` orders in one request (`POST /fapi/v1/batchOrders`).
+- `custom_batch_orders_with_params(order_requests: Vec<CustomOrderRequest>, request_params: BTreeMap<String, String>) -> Result<Vec<BatchOrderResponse>>`
+  Same as `FuturesAccount::custom_batch_orders` with extra raw request parameters applied to every order of the batch.
+- `test_order(order_request: CustomOrderRequest) -> Result<()>`
+  Validate a `LIMIT` or `MARKET` order without sending it to the matching engine (`POST /fapi/v1/order/test`).
+- `modify_batch_orders(requests: Vec<ModifyOrderRequest>) -> Result<Vec<BatchModifyResponse>>`
+  Modify up to 5 open `LIMIT` orders in one request (`PUT /fapi/v1/batchOrders`).
+- `modify_order(req: ModifyOrderRequest) -> Result<ModifiedOrder>`
+  Modify the price and/or quantity of an open `LIMIT` order (`PUT /fapi/v1/order`).
+- `get_order_amendments(symbol: S, order_id: O, orig_client_order_id: C, start_time: T1, end_time: T2, limit: L) -> Result<Vec<OrderAmendment>>`
+  Modification history of an order (`GET /fapi/v1/orderAmendment`).
+- `order_status(symbol: S, order_id: u64) -> Result<Order>`
+  Query an order (`GET /fapi/v1/order`).
+- `order_status_with_client_id(symbol: S, orig_client_order_id: String) -> Result<Order>`
+  Query an order by client order id (`GET /fapi/v1/order`).
+- `get_open_order(symbol: S, order_id: u64) -> Result<Order>`
+  Query a currently open order (`GET /fapi/v1/openOrder`); returns an error if the order is filled or canceled.
+- `cancel_algo_order(algo_id: u64) -> Result<CanceledAlgoOrder>`
+  Cancel a conditional order by `algoId` (`DELETE /fapi/v1/algoOrder`).
+- `cancel_algo_order_with_client_id(client_algo_id: S) -> Result<CanceledAlgoOrder>`
+  Cancel a conditional order by `clientAlgoId` (`DELETE /fapi/v1/algoOrder`).
+- `cancel_all_open_algo_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open conditional orders of a symbol (`DELETE /fapi/v1/algoOpenOrders`).
+- `get_algo_order(algo_id: u64) -> Result<AlgoOrder>`
+  Query a conditional order by `algoId` (`GET /fapi/v1/algoOrder`).
+- `get_algo_order_with_client_id(client_algo_id: S) -> Result<AlgoOrder>`
+  Query a conditional order by `clientAlgoId` (`GET /fapi/v1/algoOrder`).
+- `get_open_algo_orders(symbol: S) -> Result<Vec<AlgoOrder>>`
+  Open conditional orders (`GET /fapi/v1/openAlgoOrders`), all symbols when `None`.
+- `get_all_algo_orders(symbol: S, algo_id: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<AlgoOrder>>`
+  All conditional orders of a symbol (`GET /fapi/v1/allAlgoOrders`).
+- `get_all_orders(symbol: S, order_id: F, start_time: F, end_time: F, limit: N) -> Result<Vec<Order>>`
+- `get_user_trades(symbol: S, from_id: F, start_time: F, end_time: F, limit: N) -> Result<Vec<TradeHistory>>`
+- `get_force_orders(symbol: S, auto_close_type: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ForceOrder>>`
+  The account's liquidation / ADL orders (`GET /fapi/v1/forceOrders`), last 90 days.
+- `position_information(symbol: S) -> Result<Vec<PositionRisk>>`
+  Position information (`GET /fapi/v2/positionRisk`).
+- `position_information_v3(symbol: S) -> Result<Vec<PositionRiskV3>>`
+  Position information (`GET /fapi/v3/positionRisk`).
+- `account_information() -> Result<AccountInformation>`
+  Account information (`GET /fapi/v2/account`).
+- `account_information_v3() -> Result<AccountInformationV3>`
+  Account information (`GET /fapi/v3/account`).
+- `account_balance() -> Result<Vec<AccountBalance>>`
+  Account balance (`GET /fapi/v2/balance`).
+- `account_balance_v3() -> Result<Vec<AccountBalance>>`
+  Account balance (`GET /fapi/v3/balance`).
+- `get_account_config() -> Result<AccountConfig>`
+  Account configuration (`GET /fapi/v1/accountConfig`): fee tier, position mode, multi-assets mode, ...
+- `get_symbol_config(symbol: S) -> Result<Vec<SymbolConfig>>`
+  Symbol configuration (`GET /fapi/v1/symbolConfig`): margin type, leverage, max notional. All symbols when `symbol` is `None`.
+- `get_commission_rate(symbol: S) -> Result<CommissionRate>`
+  User commission rate for a symbol (`GET /fapi/v1/commissionRate`).
+- `get_leverage_brackets(symbol: S) -> Result<Vec<LeverageBracket>>`
+  Notional and leverage brackets (`GET /fapi/v1/leverageBracket`). All symbols when `symbol` is `None`.
+- `get_adl_quantile(symbol: S) -> Result<Vec<AdlQuantile>>`
+  Position ADL quantile estimation (`GET /fapi/v1/adlQuantile`).
+- `get_api_trading_status(symbol: S) -> Result<ApiTradingStatus>`
+  Futures trading quantitative rules indicators (`GET /fapi/v1/apiTradingStatus`).
+- `get_order_rate_limits() -> Result<Vec<OrderRateLimit>>`
+  Current order count usage (`GET /fapi/v1/rateLimit/order`).
+- `get_position_margin_history(symbol: S, change_type: C, start_time: T1, end_time: T2, limit: L) -> Result<Vec<PositionMarginChange>>`
+  Position margin change history (`GET /fapi/v1/positionMargin/history`), last 30 days.
+- `change_initial_leverage(symbol: S, leverage: u8) -> Result<ChangeLeverageResponse>`
+- `change_margin_type(symbol: S, isolated: bool) -> Result<()>`
+- `change_position_margin(symbol: S, amount: f64, is_adding_margin: bool) -> Result<()>`
+- `change_position_mode(dual_side_position: bool) -> Result<()>`
+  Switch between One-way (`false`) and Hedge (`true`) position mode.
+- `get_position_mode() -> Result<PositionMode>`
+  Current position mode (`GET /fapi/v1/positionSide/dual`).
+- `change_multi_assets_margin(multi_assets_margin: bool) -> Result<CodeMsg>`
+  Switch between Single-Asset (`false`) and Multi-Assets (`true`) margin mode (`POST /fapi/v1/multiAssetsMargin`).
+- `get_multi_assets_margin() -> Result<MultiAssetsMargin>`
+  Current margin mode (`GET /fapi/v1/multiAssetsMargin`).
+- `set_fee_burn(fee_burn: bool) -> Result<CodeMsg>`
+  Toggle BNB fee burn on futures trades (`POST /fapi/v1/feeBurn`).
+- `get_fee_burn() -> Result<FeeBurn>`
+  BNB fee burn status (`GET /fapi/v1/feeBurn`).
+- `cancel_all_open_orders(symbol: S) -> Result<()>`
+- `get_all_open_orders(symbol: S) -> Result<Vec<crate::futures::model::Order>>`
+- `get_income(income_request: IncomeRequest) -> Result<Vec<crate::futures::model::Income>>`
+- `get_order_history_download_id(start_time: u64, end_time: u64) -> Result<DownloadId>`
+  Request a download of the order history between two timestamps in milliseconds, at most one year apart (`GET /fapi/v1/order/asyn`). Limited to 10 requests per month.
+- `get_order_history_download_link(download_id: S) -> Result<DownloadLink>`
+  Download link of an order history request (`GET /fapi/v1/order/asyn/id`).
+- `get_trade_history_download_id(start_time: u64, end_time: u64) -> Result<DownloadId>`
+  Request a download of the trade history (`GET /fapi/v1/trade/asyn`). Limited to 5 requests per month.
+- `get_trade_history_download_link(download_id: S) -> Result<DownloadLink>`
+  Download link of a trade history request (`GET /fapi/v1/trade/asyn/id`).
+- `get_income_history_download_id(start_time: u64, end_time: u64) -> Result<DownloadId>`
+  Request a download of the transaction (income) history (`GET /fapi/v1/income/asyn`). Limited to 5 requests per month.
+- `get_income_history_download_link(download_id: S) -> Result<DownloadLink>`
+  Download link of a transaction history request (`GET /fapi/v1/income/asyn/id`).
+- `get_convert_pairs(from_asset: F, to_asset: T) -> Result<Vec<ConvertPair>>`
+  Pairs that can be converted in the futures wallet (`GET /fapi/v1/convert/exchangeInfo`). At least one of `from_asset` and `to_asset` should be given.
+- `get_convert_quote(from_asset: F, to_asset: T, from_amount: A1, to_amount: A2, valid_time: V) -> Result<ConvertQuote>`
+  Request a convert quote (`POST /fapi/v1/convert/getQuote`).
+- `accept_convert_quote(quote_id: S) -> Result<ConvertAccepted>`
+  Accept a convert quote (`POST /fapi/v1/convert/acceptQuote`). This executes the conversion.
+- `get_convert_order_status(order_id: O, quote_id: Q) -> Result<ConvertOrderStatus>`
+  Status of a convert order (`GET /fapi/v1/convert/orderStatus`), by `order_id` or by `quote_id`.
+- `get_pm_account_info(asset: S) -> Result<PmAccountInfo>`
+  Classic Portfolio Margin account information (`GET /fapi/v1/pmAccountInfo`).
+- `sign_tradfi_perps_agreement() -> Result<CodeMsg>`
+  Sign the TradFi-Perps agreement (`POST /fapi/v1/stock/contract`), required once before trading TradFi perpetual contracts.
+
+### binance::futures::userstream::FuturesUserStream
+
+USD-M futures: listenKey for the user data stream. Source: src/futures/userstream.rs
+
+- `start() -> Result<UserDataStream>`
+- `keep_alive(listen_key: &str) -> Result<Success>`
+- `close(listen_key: &str) -> Result<Success>`
+
+### binance::futures::websockets
+
+USD-M futures: websocket streams. Source: src/futures/websockets.rs
+
+- `for_stream(stream: &str) -> FuturesStreamRoute`
+  Pick the route a stream name belongs to.
+- `futures_stream_url(market: &FuturesMarket, route: FuturesStreamRoute, subscription: &str) -> String`
+  Build the stream URL for a market, route and subscription.
+- `new(handler: Callback) -> FuturesWebSockets<'a>`
+- `connect(market: &FuturesMarket, subscription: &'a str) -> Result<()>`
+  Connect to a single stream (or a listen key), picking the routed entry point (`/public`, `/market` or `/private`) from the stream name.
+- `connect_with_route(market: &FuturesMarket, route: FuturesStreamRoute, subscription: &str) -> Result<()>`
+  Connect to a single stream on an explicit route.
+- `connect_with_config(market: &FuturesMarket, subscription: &'a str, config: &'a Config) -> Result<()>`
+  Connect to `config.futures_ws_endpoint`; the endpoint is used verbatim, so include the route and `/ws/<stream>` part in it.
+- `connect_multiple_streams(market: &FuturesMarket, endpoints: &[String]) -> Result<()>`
+  Connect to several streams at once. All streams must belong to the same route; the route is picked from the first stream.
+- `connect_multiple_streams_with_route(market: &FuturesMarket, route: FuturesStreamRoute, endpoints: &[String]) -> Result<()>`
+  Connect to several streams at once on an explicit route.
+- `disconnect() -> Result<()>`
+- `handle_msg(msg: &str) -> Result<()>`
+- `event_loop(running: &AtomicBool) -> Result<()>`
+
+### binance::signer
+
+Request signing with HMAC-SHA256, RSA or Ed25519 keys. Source: src/signer.rs
+
+- `new(key_type: KeyType, secret_key: &str) -> Signer`
+  Build a signer from the key material. Parsing errors are deferred to the first
+- `key_type() -> Option<KeyType>`
+- `sign(payload: &str) -> Result<String>`
+  Sign `payload` and return the `signature` parameter value: hex for HMAC, base64 for
+
+### binance::portfolio_margin::account::PortfolioMargin
+
+Portfolio Margin: account, USDⓈ-M (`um_*`), COIN-M (`cm_*`) and margin (`margin_*`) orders (signed). Source: src/portfolio_margin/account.rs
+
+- `new(symbol: S, side: OrderSide, order_type: SpotOrderType) -> Self`
+- `ping() -> Result<String>`
+  Test connectivity (`GET /papi/v1/ping`).
+- `account_information() -> Result<AccountInformation>`
+  Account information (`GET /papi/v1/account`): equity, margin levels and status.
+- `account_balance() -> Result<Vec<Balance>>`
+  Balances of every asset (`GET /papi/v1/balance`).
+- `asset_balance(asset: S) -> Result<Balance>`
+  Balance of one asset (`GET /papi/v1/balance?asset=`).
+- `um_account() -> Result<PmFuturesAccount>`
+  USDⓈ-M account details (`GET /papi/v1/um/account`).
+- `cm_account() -> Result<PmFuturesAccount>`
+  COIN-M account details (`GET /papi/v1/cm/account`).
+- `change_um_leverage(symbol: S, leverage: u16) -> Result<ChangeLeverageResponse>`
+  Change USDⓈ-M initial leverage (`POST /papi/v1/um/leverage`).
+- `change_cm_leverage(symbol: S, leverage: u16) -> Result<ChangeLeverageResponse>`
+  Change COIN-M initial leverage (`POST /papi/v1/cm/leverage`).
+- `um_position_mode() -> Result<PositionMode>`
+  Current USDⓈ-M position mode (`GET /papi/v1/um/positionSide/dual`).
+- `change_um_position_mode(dual_side_position: bool) -> Result<CodeMsg>`
+  Switch USDⓈ-M between One-way (`false`) and Hedge (`true`) mode
+- `um_user_trades(symbol: S, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<Trade>>`
+  USDⓈ-M trade history (`GET /papi/v1/um/userTrades`).
+- `cm_user_trades(symbol: S, pair: P, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<Trade>>`
+  COIN-M trade history (`GET /papi/v1/cm/userTrades`), by symbol or `pair`.
+- `um_income(req: IncomeRequest) -> Result<Vec<Income>>`
+  USDⓈ-M income history (`GET /papi/v1/um/income`).
+- `um_commission_rate(symbol: S) -> Result<CommissionRate>`
+  USDⓈ-M commission rate (`GET /papi/v1/um/commissionRate`).
+- `margin_max_borrowable(asset: S) -> Result<MaxBorrowable>`
+  Maximum amount of `asset` that can be borrowed (`GET /papi/v1/margin/maxBorrowable`).
+- `margin_max_withdraw(asset: S) -> Result<MaxWithdraw>`
+  Maximum amount of `asset` that can be transferred out (`GET /papi/v1/margin/maxWithdraw`).
+- `margin_borrow(asset: S, amount: f64) -> Result<TransactionId>`
+  Borrow for margin (`POST /papi/v1/marginLoan`).
+- `margin_repay(asset: S, amount: f64) -> Result<TransactionId>`
+  Repay a margin loan (`POST /papi/v1/repayLoan`).
+- `bnb_transfer(amount: f64, side: BnbTransferSide) -> Result<TransactionId>`
+  Move BNB between the UM futures and margin wallets (`POST /papi/v1/bnb-transfer`).
+- `fund_auto_collection() -> Result<Message>`
+  Transfer all assets from the futures wallets to the margin wallet
+- `fund_collection_by_asset(asset: S) -> Result<Message>`
+  Transfer one asset from the futures wallets to the margin wallet
+- `auto_repay_futures_status() -> Result<AutoRepayStatus>`
+  Whether futures negative balances are repaid automatically
+- `change_auto_repay_futures_status(auto_repay: bool) -> Result<Message>`
+  Toggle automatic repayment of futures negative balances
+- `repay_futures_negative_balance() -> Result<Message>`
+  Repay the futures negative balance now (`POST /papi/v1/repay-futures-negative-balance`).
+- `order_rate_limits() -> Result<Vec<OrderRateLimit>>`
+  Order rate limits of the account (`GET /papi/v1/rateLimit/order`).
+- `start_user_data_stream() -> Result<UserDataStream>`
+  Start a user data stream (`POST /papi/v1/listenKey`). Connect it at
+- `keep_alive_user_data_stream(listen_key: &str) -> Result<Success>`
+  Keep a user data stream alive (`PUT /papi/v1/listenKey`).
+- `close_user_data_stream(listen_key: &str) -> Result<Success>`
+  Close a user data stream (`DELETE /papi/v1/listenKey`).
+- `um_order(req: CustomOrderRequest) -> Result<FuturesOrder>`
+  Place a USDⓈ-M `LIMIT` or `MARKET` order (`POST /papi/v1/um/order`). Conditional
+- `um_order_with_params(req: CustomOrderRequest, params: BTreeMap<String, String>) -> Result<FuturesOrder>`
+  Same as [`PortfolioMargin::um_order`] with extra raw request parameters.
+- `modify_um_order(req: ModifyOrderRequest) -> Result<FuturesOrder>`
+  Modify an open USDⓈ-M `LIMIT` order (`PUT /papi/v1/um/order`).
+- `cancel_um_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Cancel a USDⓈ-M order (`DELETE /papi/v1/um/order`) by id or client order id.
+- `cancel_all_um_open_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open USDⓈ-M orders of a symbol (`DELETE /papi/v1/um/allOpenOrders`).
+- `um_order_status(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Query a USDⓈ-M order (`GET /papi/v1/um/order`).
+- `um_open_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Query an open USDⓈ-M order (`GET /papi/v1/um/openOrder`).
+- `um_all_orders(symbol: S, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<FuturesOrder>>`
+  All USDⓈ-M orders of a symbol (`GET /papi/v1/um/allOrders`).
+- `um_force_orders(symbol: S, auto_close_type: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ForceOrder>>`
+  The account's USDⓈ-M liquidation orders (`GET /papi/v1/um/forceOrders`).
+- `um_algo_order(req: CustomOrderRequest) -> Result<AlgoOrder>`
+  Place a USDⓈ-M conditional order (`POST /papi/v1/um/algo/order`).
+- `cancel_um_algo_order(algo_id: A, client_algo_id: C) -> Result<AlgoCancelResponse>`
+  Cancel a USDⓈ-M conditional order (`DELETE /papi/v1/um/algo/order`).
+- `cancel_all_um_algo_open_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open USDⓈ-M conditional orders of a symbol
+- `um_algo_order_status(algo_id: A, client_algo_id: C) -> Result<AlgoOrder>`
+  Query a USDⓈ-M conditional order (`GET /papi/v1/um/algo/algoOrder`).
+- `um_all_algo_orders(symbol: S, algo_id: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<AlgoOrder>>`
+  USDⓈ-M conditional order history (`GET /papi/v1/um/algo/allAlgoOrders`).
+- `cm_order(req: CustomOrderRequest) -> Result<FuturesOrder>`
+  Place a COIN-M `LIMIT` or `MARKET` order (`POST /papi/v1/cm/order`). Conditional
+- `cancel_cm_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Cancel a COIN-M order (`DELETE /papi/v1/cm/order`).
+- `cancel_all_cm_open_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open COIN-M orders of a symbol (`DELETE /papi/v1/cm/allOpenOrders`).
+- `cm_order_status(symbol: S, order_id: O, orig_client_order_id: C) -> Result<FuturesOrder>`
+  Query a COIN-M order (`GET /papi/v1/cm/order`).
+- `cm_all_orders(symbol: S, pair: P, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<FuturesOrder>>`
+  All COIN-M orders (`GET /papi/v1/cm/allOrders`), by symbol or `pair`.
+- `cm_force_orders(symbol: S, auto_close_type: A, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ForceOrder>>`
+  The account's COIN-M liquidation orders (`GET /papi/v1/cm/forceOrders`).
+- `cm_conditional_order(req: CustomOrderRequest) -> Result<ConditionalOrder>`
+  Place a COIN-M conditional order (`POST /papi/v1/cm/conditional/order`).
+- `cancel_cm_conditional_order(symbol: S, strategy_id: I, new_client_strategy_id: C) -> Result<ConditionalOrder>`
+  Cancel a COIN-M conditional order (`DELETE /papi/v1/cm/conditional/order`).
+- `cancel_all_cm_open_conditional_orders(symbol: S) -> Result<CodeMsg>`
+  Cancel all open COIN-M conditional orders of a symbol
+- `cm_conditional_order_history(symbol: S, strategy_id: I, start_time: T1, end_time: T2, limit: L) -> Result<Vec<ConditionalOrder>>`
+  COIN-M conditional order history (`GET /papi/v1/cm/conditional/orderHistory`).
+- `margin_order(req: MarginOrderRequest) -> Result<MarginOrder>`
+  Place a margin order (`POST /papi/v1/margin/order`).
+- `cancel_margin_order(symbol: S, order_id: O, orig_client_order_id: C) -> Result<MarginOrder>`
+  Cancel a margin order (`DELETE /papi/v1/margin/order`).
+- `cancel_all_margin_open_orders(symbol: S) -> Result<Vec<serde_json::Value>>`
+  Cancel all open margin orders of a symbol (`DELETE /papi/v1/margin/allOpenOrders`).
+- `margin_order_status(symbol: S, order_id: O, orig_client_order_id: C) -> Result<MarginOrder>`
+  Query a margin order (`GET /papi/v1/margin/order`).
+- `margin_all_orders(symbol: S, order_id: O, start_time: T1, end_time: T2, limit: L) -> Result<Vec<MarginOrder>>`
+  All margin orders of a symbol (`GET /papi/v1/margin/allOrders`).
+- `margin_oco_order(req: MarginOcoRequest) -> Result<MarginOco>`
+  Place a margin OCO (`POST /papi/v1/margin/order/oco`).
+- `cancel_margin_oco(symbol: S, order_list_id: O, list_client_order_id: C) -> Result<MarginOco>`
+  Cancel a margin OCO (`DELETE /papi/v1/margin/orderList`).
+- `margin_oco_status(order_list_id: O, orig_client_order_id: C) -> Result<MarginOco>`
+  Query a margin OCO (`GET /papi/v1/margin/orderList`).
+- `margin_open_ocos() -> Result<Vec<MarginOco>>`
+  Open margin OCOs (`GET /papi/v1/margin/openOrderList`).
+- `margin_all_ocos(from_id: F, start_time: T1, end_time: T2, limit: L) -> Result<Vec<MarginOco>>`
+  All margin OCOs (`GET /papi/v1/margin/allOrderList`).
+- `margin_my_trades(symbol: S, order_id: O, start_time: T1, end_time: T2, from_id: F, limit: L) -> Result<Vec<MarginTrade>>`
+  Margin trade history (`GET /papi/v1/margin/myTrades`).
+- `margin_force_orders(start_time: T1, end_time: T2, current: C, size: S) -> Result<serde_json::Value>`
+  The account's margin liquidation orders (`GET /papi/v1/margin/forceOrders`).

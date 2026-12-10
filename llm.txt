@@ -1,0 +1,180 @@
+# binance-rs
+
+> Unofficial Rust client for the Binance Spot, USDⓈ-M Futures (including TradFi perpetuals:
+> stocks, commodities, FX) and Portfolio Margin APIs. Crate name `binance`. Synchronous:
+> REST calls block (reqwest blocking), websockets run a blocking event loop (tungstenite).
+> Every call returns `binance::errors::Result<T>`.
+
+The complete reference, with every public method, is in llm-full.txt. Contributor notes are
+in AGENTS.md.
+
+## Install
+
+```toml
+[dependencies]
+binance = "0.21"
+```
+
+Rust 1.89 or newer.
+
+## The model in one minute
+
+- One struct per API area. Build any of them with the `Binance` trait:
+  `Binance::new(api_key, secret)` or `Binance::new_with_config(api_key, secret, &config)`.
+  Keys are `Option<String>`; pass `None` for public data.
+
+  | Area | Spot | USDⓈ-M futures |
+  | --- | --- | --- |
+  | Connectivity, exchange info | `binance::general::General` | `binance::futures::general::FuturesGeneral` |
+  | Market data | `binance::market::Market` | `binance::futures::market::FuturesMarket` |
+  | Account and orders (signed) | `binance::account::Account` | `binance::futures::account::FuturesAccount` |
+  | Websocket streams | `binance::websockets::WebSockets` | `binance::futures::websockets::FuturesWebSockets` |
+
+  Portfolio Margin (`papi.binance.com`, UM + CM futures + margin on shared collateral) is
+  `binance::portfolio_margin::account::PortfolioMargin`.
+
+- `binance::config::Config` selects the exchange: `Config::default()` (live),
+  `Config::demo()` (Demo Trading: real prices, simulated funds, keys from
+  demo.binance.com), `Config::testnet()`. It also carries the key type
+  (`set_key_type(KeyType::Rsa | KeyType::Ed25519)`: the secret is then the PKCS#8 PEM
+  private key; HMAC is the default), extra request headers (`set_header(name, value)`) and
+  a REST proxy (`set_proxy("http://host:port")`, SOCKS5 too).
+- Symbols are Binance symbols: `"BTCUSDT"`. Prices and quantities are `f64` and must
+  already respect the symbol's tick and lot size.
+- Errors: `err.kind()` is `ErrorKind::BinanceError(BinanceContentError { code, msg })`
+  when Binance rejected the request, otherwise a transport or parsing error.
+
+## Spot
+
+```rust
+use binance::api::*;
+use binance::account::*;
+use binance::market::*;
+
+let market: Market = Binance::new(None, None);
+let price = market.get_price("BTCUSDT")?.price;
+
+let account: Account = Binance::new(Some(key), Some(secret));
+let order = account.limit_buy("BTCUSDT", 0.001, 90000.0)?;
+account.order_status("BTCUSDT", order.order_id)?;
+account.cancel_order("BTCUSDT", order.order_id)?;
+account.market_buy("BTCUSDT", 0.001)?;
+```
+
+More: `custom_order(_with_params)` for any order type, `test_*` variants to validate
+without trading, order lists (`new_oco_order_list`, `new_oto_order_list`,
+`new_otoco_order_list`, `new_opo_order_list`, `new_opoco_order_list`), `sor_order`,
+`cancel_replace_order`, `amend_order_keep_priority`, `get_account`, `trade_history`.
+
+## USDⓈ-M futures
+
+```rust
+use binance::api::*;
+use binance::account::OrderSide;
+use binance::futures::account::*;
+
+let account: FuturesAccount = Binance::new(Some(key), Some(secret));
+
+let mut order = CustomOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit);
+order.qty = Some(0.003);
+order.price = Some(90000.0);
+order.time_in_force = Some(TimeInForce::GTC);
+let placed = account.custom_order(order)?;
+account.cancel_order("BTCUSDT", placed.order_id)?;
+
+// Stop, take profit and trailing stop orders are "algo" orders
+let mut stop = CustomOrderRequest::new("BTCUSDT", OrderSide::Sell, OrderType::StopMarket);
+stop.stop_price = Some(80000.0);
+stop.close_position = Some(true);
+let algo = account.custom_algo_order(stop)?;
+account.cancel_algo_order(algo.algo_id)?;
+```
+
+`OrderType` and `TimeInForce` exist in both `binance::account` (spot) and
+`binance::futures::account` (futures); `OrderSide` is always `binance::account::OrderSide`.
+
+## TradFi perpetuals (stocks, ETFs, commodities, FX)
+
+They are ordinary USDⓈ-M futures symbols (`TSLAUSDT`, `NVDAUSDT`, `SPYUSDT`, `XAUUSDT`):
+use `FuturesMarket` and `FuturesAccount` exactly as for `BTCUSDT`. Specifics:
+
+- Find them with `Symbol::is_tradfi()` on `FuturesGeneral::exchange_info()` (contract type
+  `TRADIFI_PERPETUAL`); `underlying_type` is `EQUITY`, `COMMODITY`, `FX`, `HK_EQUITY`, ...
+- Sessions: `FuturesMarket::get_trading_schedule()` gives `PRE_MARKET`, `REGULAR`,
+  `AFTER_MARKET`, `OVERNIGHT`, `NO_TRADING` windows per market.
+- Leverage is capped low (5x on equities). Call `change_initial_leverage(symbol, 5)` first,
+  or orders fail with error `-2027`.
+- Limit prices must be within 3% of the mark price.
+- The account must have signed the TradFi-Perps agreement once (website, or
+  `FuturesAccount::sign_tradfi_perps_agreement()`).
+
+```rust
+account.change_initial_leverage("TSLAUSDT", 5)?;
+account.market_buy("TSLAUSDT", 0.1)?;
+
+let mut close = CustomOrderRequest::new("TSLAUSDT", OrderSide::Sell, OrderType::Market);
+close.qty = Some(0.1);
+close.reduce_only = Some(true);
+account.custom_order(close)?;
+```
+
+## Portfolio Margin
+
+```rust
+use binance::api::*;
+use binance::account::{OrderSide, OrderType as SpotOrderType};
+use binance::futures::account::{CustomOrderRequest, OrderType, TimeInForce};
+use binance::portfolio_margin::account::{MarginOrderRequest, PortfolioMargin, SideEffectType};
+
+let pm: PortfolioMargin = Binance::new(Some(key), Some(secret));
+let info = pm.account_information()?;          // uni_mmr, account_equity, account_status
+let balances = pm.account_balance()?;          // per asset: margin, UM and CM wallets
+
+// UM futures orders reuse the futures request type; conditional types go to um_algo_order
+let mut order = CustomOrderRequest::new("BTCUSDT", OrderSide::Buy, OrderType::Limit);
+order.qty = Some(0.01); order.price = Some(40000.0); order.time_in_force = Some(TimeInForce::GTC);
+let placed = pm.um_order(order)?;
+pm.cancel_um_order("BTCUSDT", Some(placed.order_id), None)?;
+
+// CM futures: cm_order / cm_conditional_order; margin: margin_order with a side effect
+let mut m = MarginOrderRequest::new("BTCUSDT", OrderSide::Buy, SpotOrderType::Market);
+m.quote_order_qty = Some(100.0);
+m.side_effect_type = Some(SideEffectType::MarginBuy);
+pm.margin_order(m)?;
+pm.margin_repay("USDT", 100.0)?;
+```
+
+## Websockets
+
+```rust
+use binance::websockets::*;
+use std::sync::atomic::AtomicBool;
+
+let keep_running = AtomicBool::new(true);
+let mut ws = WebSockets::new(|event: WebsocketEvent| {
+    if let WebsocketEvent::Kline(k) = event {
+        println!("{} close {}", k.kline.symbol, k.kline.close);
+    }
+    Ok(())
+});
+ws.connect("btcusdt@kline_1m")?;
+ws.event_loop(&keep_running)?; // blocks; set keep_running to false in the handler to stop
+```
+
+- Spot account events: `ws.connect_user_data_stream(key, secret, &config)`, or
+  `connect_user_data_stream_with_filter(.., &UserDataStreamFilter { .. })`.
+- Futures: `FuturesWebSockets::new(handler)` then
+  `connect(&FuturesMarket::USDM, "btcusdt@aggTrade")`; for account events create a listen
+  key with `FuturesUserStream::start()` and connect to it.
+
+Two types are named `FuturesMarket`: the REST client in `binance::futures::market` and the
+websocket market selector (`USDM`, `COINM`, ...) in `binance::futures::websockets`. Rename
+one on import when a file uses both.
+
+## Examples in the repository
+
+- examples/binance_endpoints.rs: spot REST
+- examples/binance_futures_endpoints.rs: futures REST
+- examples/binance_futures_tradfi.rs: trading a TradFi contract step by step
+- examples/binance_websockets.rs, examples/binance_futures_websockets.rs: streams
+- examples/binance_demo_trading.rs: end-to-end run on Demo Trading with real orders

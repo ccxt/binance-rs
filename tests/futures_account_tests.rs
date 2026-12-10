@@ -143,7 +143,7 @@ mod tests {
                 Matcher::UrlEncoded("algoType".into(), "CONDITIONAL".into()),
                 Matcher::UrlEncoded("symbol".into(), "SRMUSDT".into()),
                 Matcher::UrlEncoded("side".into(), "BUY".into()),
-                Matcher::Regex(r"clientAlgoId=x-Cb7ytekJ[A-Za-z0-9]+".into()),
+                Matcher::Regex(r"clientAlgoId=x-cvBPrNm9[A-Za-z0-9]+".into()),
                 Matcher::UrlEncoded("type".into(), "STOP_MARKET".into()),
                 Matcher::Regex(r"timestamp=\d+".into()),
                 Matcher::UrlEncoded("triggerPrice".into(), "10.5".into()),
@@ -187,7 +187,7 @@ mod tests {
                 Matcher::UrlEncoded("symbol".into(), "SRMUSDT".into()),
                 Matcher::Regex(r"timestamp=\d+".into()),
                 Matcher::UrlEncoded("type".into(), "STOP_MARKET".into()),
-                Matcher::Regex(r"clientAlgoId=x-Cb7ytekJ[A-Za-z0-9]+".into()),
+                Matcher::Regex(r"clientAlgoId=x-cvBPrNm9[A-Za-z0-9]+".into()),
             ]))
             .with_body_from_file("tests/mocks/futures/account/new_algo_order.json")
             .create();

@@ -13,10 +13,12 @@ use crate::futures::model::{Order, TradeHistory};
 
 use super::model::{
     AccountBalance, AccountConfig, AccountInformation, AccountInformationV3, AdlQuantile,
-    AlgoOrder, ApiTradingStatus, BatchCancelResponse, BatchOrderResponse, CanceledAlgoOrder,
-    CanceledOrder, ChangeLeverageResponse, CodeMsg, CommissionRate, CountdownCancelAll, FeeBurn,
-    ForceOrder, LeverageBracket, ModifiedOrder, MultiAssetsMargin, OrderAmendment, OrderRateLimit,
-    PositionMarginChange, PositionMode, PositionRisk, PositionRiskV3, SymbolConfig, Transaction,
+    AlgoOrder, ApiTradingStatus, BatchCancelResponse, BatchModifyResponse, BatchOrderResponse,
+    CanceledAlgoOrder, CanceledOrder, ChangeLeverageResponse, CodeMsg, CommissionRate,
+    ConvertAccepted, ConvertOrderStatus, ConvertPair, ConvertQuote, CountdownCancelAll, DownloadId,
+    DownloadLink, FeeBurn, ForceOrder, LeverageBracket, ModifiedOrder, MultiAssetsMargin,
+    OrderAmendment, OrderRateLimit, PmAccountInfo, PositionMarginChange, PositionMode,
+    PositionRisk, PositionRiskV3, SymbolConfig, Transaction,
 };
 
 #[derive(Clone)]
@@ -373,6 +375,7 @@ impl Display for IncomeType {
 }
 
 impl FuturesAccount {
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-order>
     pub fn limit_buy(
         &self, symbol: impl Into<String>, qty: impl Into<f64>, price: f64,
         time_in_force: TimeInForce,
@@ -384,6 +387,7 @@ impl FuturesAccount {
         self.custom_order(buy)
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-order>
     pub fn limit_sell(
         &self, symbol: impl Into<String>, qty: impl Into<f64>, price: f64,
         time_in_force: TimeInForce,
@@ -396,6 +400,7 @@ impl FuturesAccount {
     }
 
     // Place a MARKET order - BUY
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-order>
     pub fn market_buy<S, F>(&self, symbol: S, qty: F) -> Result<Transaction>
     where
         S: Into<String>,
@@ -407,6 +412,7 @@ impl FuturesAccount {
     }
 
     // Place a MARKET order - SELL
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-order>
     pub fn market_sell<S, F>(&self, symbol: S, qty: F) -> Result<Transaction>
     where
         S: Into<String>,
@@ -417,6 +423,7 @@ impl FuturesAccount {
         self.custom_order(sell)
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-order>
     pub fn cancel_order<S>(&self, symbol: S, order_id: u64) -> Result<CanceledOrder>
     where
         S: Into<String>,
@@ -430,6 +437,7 @@ impl FuturesAccount {
             .delete_signed(API::Futures(Futures::Order), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-order>
     pub fn cancel_order_with_client_id<S>(
         &self, symbol: S, orig_client_order_id: String,
     ) -> Result<CanceledOrder>
@@ -446,6 +454,8 @@ impl FuturesAccount {
     }
 
     /// Cancel several orders at once (`DELETE /fapi/v1/batchOrders`), max 10 ids.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-multiple-orders>
     pub fn cancel_batch_orders<S>(
         &self, symbol: S, order_ids: &[u64],
     ) -> Result<Vec<BatchCancelResponse>>
@@ -470,6 +480,8 @@ impl FuturesAccount {
     }
 
     /// Cancel several orders by client order id (`DELETE /fapi/v1/batchOrders`), max 10 ids.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-multiple-orders>
     pub fn cancel_batch_orders_with_client_ids<S, C>(
         &self, symbol: S, orig_client_order_ids: &[C],
     ) -> Result<Vec<BatchCancelResponse>>
@@ -490,6 +502,8 @@ impl FuturesAccount {
 
     /// Cancel all open orders of a symbol after `countdown_time_ms` milliseconds unless the
     /// countdown is refreshed (`POST /fapi/v1/countdownCancelAll`). `0` cancels the timer.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#auto-cancel-all-open-orders>
     pub fn countdown_cancel_all<S>(
         &self, symbol: S, countdown_time_ms: u64,
     ) -> Result<CountdownCancelAll>
@@ -507,6 +521,8 @@ impl FuturesAccount {
     /// Place a STOP_MARKET close-all order - BUY (closes a short position).
     ///
     /// Conditional orders are placed through the Algo service and identified by `algo_id`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-algo-order>
     pub fn stop_market_close_buy<S, F>(&self, symbol: S, stop_price: F) -> Result<AlgoOrder>
     where
         S: Into<String>,
@@ -521,6 +537,8 @@ impl FuturesAccount {
     /// Place a STOP_MARKET close-all order - SELL (closes a long position).
     ///
     /// Conditional orders are placed through the Algo service and identified by `algo_id`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-algo-order>
     pub fn stop_market_close_sell<S, F>(&self, symbol: S, stop_price: F) -> Result<AlgoOrder>
     where
         S: Into<String>,
@@ -536,11 +554,15 @@ impl FuturesAccount {
     ///
     /// Conditional order types must go through [`FuturesAccount::custom_algo_order`];
     /// this method refuses them instead of letting Binance answer `-4120`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-order>
     pub fn custom_order(&self, order_request: CustomOrderRequest) -> Result<Transaction> {
         self.custom_order_with_params(order_request, BTreeMap::new())
     }
 
     /// Same as [`FuturesAccount::custom_order`] with extra raw request parameters.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-order>
     pub fn custom_order_with_params(
         &self, order_request: CustomOrderRequest, request_params: BTreeMap<String, String>,
     ) -> Result<Transaction> {
@@ -558,11 +580,15 @@ impl FuturesAccount {
 
     /// Place a conditional order (`STOP`, `STOP_MARKET`, `TAKE_PROFIT`, `TAKE_PROFIT_MARKET`,
     /// `TRAILING_STOP_MARKET`) through the Algo service (`POST /fapi/v1/algoOrder`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-algo-order>
     pub fn custom_algo_order(&self, order_request: CustomOrderRequest) -> Result<AlgoOrder> {
         self.custom_algo_order_with_params(order_request, BTreeMap::new())
     }
 
     /// Same as [`FuturesAccount::custom_algo_order`] with extra raw request parameters.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#new-algo-order>
     pub fn custom_algo_order_with_params(
         &self, order_request: CustomOrderRequest, request_params: BTreeMap<String, String>,
     ) -> Result<AlgoOrder> {
@@ -582,6 +608,8 @@ impl FuturesAccount {
     ///
     /// Results come back in the same order as the requests; each entry is either the
     /// placed order or the error for that order.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#place-multiple-orders>
     pub fn custom_batch_orders(
         &self, order_requests: Vec<CustomOrderRequest>,
     ) -> Result<Vec<BatchOrderResponse>> {
@@ -590,6 +618,8 @@ impl FuturesAccount {
 
     /// Same as [`FuturesAccount::custom_batch_orders`] with extra raw request parameters
     /// applied to every order of the batch.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#place-multiple-orders>
     pub fn custom_batch_orders_with_params(
         &self, order_requests: Vec<CustomOrderRequest>, request_params: BTreeMap<String, String>,
     ) -> Result<Vec<BatchOrderResponse>> {
@@ -622,8 +652,70 @@ impl FuturesAccount {
             .post_signed(API::Futures(Futures::BatchOrders), request)
     }
 
+    /// Validate a `LIMIT` or `MARKET` order without sending it to the matching engine
+    /// (`POST /fapi/v1/order/test`).
+    ///
+    /// The order payload Binance echoes back carries no information (every field is
+    /// empty), so only success or the validation error is returned.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#test-order>
+    pub fn test_order(&self, order_request: CustomOrderRequest) -> Result<()> {
+        if order_request.order_type.is_conditional() {
+            bail!(format!(
+                "{} orders are conditional and cannot be validated with test_order",
+                order_request.order_type
+            ));
+        }
+        let order = Self::build_order(order_request, None);
+        let request = build_signed_request(order, self.recv_window)?;
+        self.client
+            .post_signed::<serde_json::Value>(API::Futures(Futures::OrderTest), request)
+            .map(|_| ())
+    }
+
+    /// Modify up to 5 open `LIMIT` orders in one request (`PUT /fapi/v1/batchOrders`).
+    ///
+    /// Results come back in the same order as the requests; each entry is either the
+    /// modified order or the error for that order.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#modify-multiple-orders>
+    pub fn modify_batch_orders(
+        &self, requests: Vec<ModifyOrderRequest>,
+    ) -> Result<Vec<BatchModifyResponse>> {
+        if requests.is_empty() || requests.len() > 5 {
+            bail!("batchOrders accepts between 1 and 5 orders");
+        }
+        let batch: Vec<serde_json::Value> = requests
+            .into_iter()
+            .map(|req| {
+                serde_json::Value::Object(
+                    Self::build_modify_order(req)
+                        .into_iter()
+                        .map(|(k, v)| (k, serde_json::Value::String(v)))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            "batchOrders".into(),
+            serde_json::Value::Array(batch).to_string(),
+        );
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .put_signed(API::Futures(Futures::BatchOrders), request)
+    }
+
     /// Modify the price and/or quantity of an open `LIMIT` order (`PUT /fapi/v1/order`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#modify-order>
     pub fn modify_order(&self, req: ModifyOrderRequest) -> Result<ModifiedOrder> {
+        let request = build_signed_request(Self::build_modify_order(req), self.recv_window)?;
+        self.client
+            .put_signed(API::Futures(Futures::Order), request)
+    }
+
+    fn build_modify_order(req: ModifyOrderRequest) -> BTreeMap<String, String> {
         let mut parameters = BTreeMap::new();
         parameters.insert("symbol".into(), req.symbol);
         parameters.insert("side".into(), req.side.to_string());
@@ -646,12 +738,12 @@ impl FuturesAccount {
         if let Some(ro) = req.reduce_only {
             parameters.insert("reduceOnly".into(), ro.to_string());
         }
-        let request = build_signed_request(parameters, self.recv_window)?;
-        self.client
-            .put_signed(API::Futures(Futures::Order), request)
+        parameters
     }
 
     /// Modification history of an order (`GET /fapi/v1/orderAmendment`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#get-order-modify-history>
     pub fn get_order_amendments<S, O, C, T1, T2, L>(
         &self, symbol: S, order_id: O, orig_client_order_id: C, start_time: T1, end_time: T2,
         limit: L,
@@ -687,6 +779,8 @@ impl FuturesAccount {
     }
 
     /// Query an order (`GET /fapi/v1/order`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#query-order>
     pub fn order_status<S>(&self, symbol: S, order_id: u64) -> Result<Order>
     where
         S: Into<String>,
@@ -700,6 +794,8 @@ impl FuturesAccount {
     }
 
     /// Query an order by client order id (`GET /fapi/v1/order`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#query-order>
     pub fn order_status_with_client_id<S>(
         &self, symbol: S, orig_client_order_id: String,
     ) -> Result<Order>
@@ -716,6 +812,8 @@ impl FuturesAccount {
 
     /// Query a currently open order (`GET /fapi/v1/openOrder`); returns an error if the
     /// order is filled or canceled.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#query-current-open-order>
     pub fn get_open_order<S>(&self, symbol: S, order_id: u64) -> Result<Order>
     where
         S: Into<String>,
@@ -729,6 +827,8 @@ impl FuturesAccount {
     }
 
     /// Cancel a conditional order by `algoId` (`DELETE /fapi/v1/algoOrder`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-algo-order>
     pub fn cancel_algo_order(&self, algo_id: u64) -> Result<CanceledAlgoOrder> {
         let mut parameters = BTreeMap::new();
         parameters.insert("algoId".into(), algo_id.to_string());
@@ -738,6 +838,8 @@ impl FuturesAccount {
     }
 
     /// Cancel a conditional order by `clientAlgoId` (`DELETE /fapi/v1/algoOrder`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-algo-order>
     pub fn cancel_algo_order_with_client_id<S>(
         &self, client_algo_id: S,
     ) -> Result<CanceledAlgoOrder>
@@ -752,6 +854,8 @@ impl FuturesAccount {
     }
 
     /// Cancel all open conditional orders of a symbol (`DELETE /fapi/v1/algoOpenOrders`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-all-algo-open-orders>
     pub fn cancel_all_open_algo_orders<S>(&self, symbol: S) -> Result<CodeMsg>
     where
         S: Into<String>,
@@ -764,6 +868,8 @@ impl FuturesAccount {
     }
 
     /// Query a conditional order by `algoId` (`GET /fapi/v1/algoOrder`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#query-algo-order>
     pub fn get_algo_order(&self, algo_id: u64) -> Result<AlgoOrder> {
         let mut parameters = BTreeMap::new();
         parameters.insert("algoId".into(), algo_id.to_string());
@@ -773,6 +879,8 @@ impl FuturesAccount {
     }
 
     /// Query a conditional order by `clientAlgoId` (`GET /fapi/v1/algoOrder`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#query-algo-order>
     pub fn get_algo_order_with_client_id<S>(&self, client_algo_id: S) -> Result<AlgoOrder>
     where
         S: Into<String>,
@@ -785,6 +893,8 @@ impl FuturesAccount {
     }
 
     /// Open conditional orders (`GET /fapi/v1/openAlgoOrders`), all symbols when `None`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#current-all-algo-open-orders>
     pub fn get_open_algo_orders<S>(&self, symbol: S) -> Result<Vec<AlgoOrder>>
     where
         S: Into<Option<String>>,
@@ -802,6 +912,8 @@ impl FuturesAccount {
     /// All conditional orders of a symbol (`GET /fapi/v1/allAlgoOrders`).
     ///
     /// If `algo_id` is set, orders >= that id are returned; otherwise the most recent ones.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#query-all-algo-orders>
     pub fn get_all_algo_orders<S, A, T1, T2, L>(
         &self, symbol: S, algo_id: A, start_time: T1, end_time: T2, limit: L,
     ) -> Result<Vec<AlgoOrder>>
@@ -831,6 +943,7 @@ impl FuturesAccount {
             .get_signed(API::Futures(Futures::AllAlgoOrders), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#all-orders>
     pub fn get_all_orders<S, F, N>(
         &self, symbol: S, order_id: F, start_time: F, end_time: F, limit: N,
     ) -> Result<Vec<Order>>
@@ -859,6 +972,7 @@ impl FuturesAccount {
             .get_signed(API::Futures(Futures::AllOrders), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#account-trade-list>
     pub fn get_user_trades<S, F, N>(
         &self, symbol: S, from_id: F, start_time: F, end_time: F, limit: N,
     ) -> Result<Vec<TradeHistory>>
@@ -890,6 +1004,8 @@ impl FuturesAccount {
     /// The account's liquidation / ADL orders (`GET /fapi/v1/forceOrders`), last 90 days.
     ///
     /// `auto_close_type`: `LIQUIDATION` or `ADL`; both when `None`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#users-force-orders>
     pub fn get_force_orders<S, A, T1, T2, L>(
         &self, symbol: S, auto_close_type: A, start_time: T1, end_time: T2, limit: L,
     ) -> Result<Vec<ForceOrder>>
@@ -922,7 +1038,7 @@ impl FuturesAccount {
     }
 
     /// Parameters for `POST /fapi/v1/order` and `POST /fapi/v1/batchOrders`.
-    fn build_order(
+    pub(crate) fn build_order(
         order: CustomOrderRequest, request_params: Option<BTreeMap<String, String>>,
     ) -> BTreeMap<String, String> {
         let mut parameters = BTreeMap::new();
@@ -998,7 +1114,7 @@ impl FuturesAccount {
     /// Parameters for `POST /fapi/v1/algoOrder`: same as a regular order except that the
     /// trigger price is `triggerPrice`, the activation price `activatePrice` and the client
     /// id `clientAlgoId`.
-    fn build_algo_order(
+    pub(crate) fn build_algo_order(
         order: CustomOrderRequest, request_params: Option<BTreeMap<String, String>>,
     ) -> BTreeMap<String, String> {
         let mut parameters = BTreeMap::new();
@@ -1074,6 +1190,8 @@ impl FuturesAccount {
     }
 
     /// Position information (`GET /fapi/v2/positionRisk`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#position-information-v2>
     #[deprecated(note = "deprecated by Binance, use position_information_v3")]
     pub fn position_information<S>(&self, symbol: S) -> Result<Vec<PositionRisk>>
     where
@@ -1091,6 +1209,8 @@ impl FuturesAccount {
     ///
     /// Only symbols with an open position or open orders are returned; all symbols when
     /// `symbol` is `None`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#position-information-v3>
     pub fn position_information_v3<S>(&self, symbol: S) -> Result<Vec<PositionRiskV3>>
     where
         S: Into<Option<String>>,
@@ -1105,6 +1225,8 @@ impl FuturesAccount {
     }
 
     /// Account information (`GET /fapi/v2/account`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#account-information-v2>
     #[deprecated(note = "deprecated by Binance, use account_information_v3")]
     pub fn account_information(&self) -> Result<AccountInformation> {
         let parameters = BTreeMap::new();
@@ -1119,6 +1241,8 @@ impl FuturesAccount {
     /// Only symbols with an open position or open orders are listed in `positions`; the
     /// account/symbol configuration fields of V2 moved to
     /// [`FuturesAccount::get_account_config`] and [`FuturesAccount::get_symbol_config`].
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#account-information-v3>
     pub fn account_information_v3(&self) -> Result<AccountInformationV3> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1126,6 +1250,8 @@ impl FuturesAccount {
     }
 
     /// Account balance (`GET /fapi/v2/balance`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#futures-account-balance-v2>
     #[deprecated(note = "deprecated by Binance, use account_balance_v3")]
     pub fn account_balance(&self) -> Result<Vec<AccountBalance>> {
         let parameters = BTreeMap::new();
@@ -1136,6 +1262,8 @@ impl FuturesAccount {
     }
 
     /// Account balance (`GET /fapi/v3/balance`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#futures-account-balance-v3>
     pub fn account_balance_v3(&self) -> Result<Vec<AccountBalance>> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1144,6 +1272,8 @@ impl FuturesAccount {
 
     /// Account configuration (`GET /fapi/v1/accountConfig`): fee tier, position mode,
     /// multi-assets mode, ...
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#futures-account-configuration>
     pub fn get_account_config(&self) -> Result<AccountConfig> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1152,6 +1282,8 @@ impl FuturesAccount {
 
     /// Symbol configuration (`GET /fapi/v1/symbolConfig`): margin type, leverage, max
     /// notional. All symbols when `symbol` is `None`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#symbol-configuration>
     pub fn get_symbol_config<S>(&self, symbol: S) -> Result<Vec<SymbolConfig>>
     where
         S: Into<Option<String>>,
@@ -1166,6 +1298,8 @@ impl FuturesAccount {
     }
 
     /// User commission rate for a symbol (`GET /fapi/v1/commissionRate`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#user-commission-rate>
     pub fn get_commission_rate<S>(&self, symbol: S) -> Result<CommissionRate>
     where
         S: Into<String>,
@@ -1179,6 +1313,8 @@ impl FuturesAccount {
 
     /// Notional and leverage brackets (`GET /fapi/v1/leverageBracket`). All symbols when
     /// `symbol` is `None`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#notional-and-leverage-brackets>
     pub fn get_leverage_brackets<S>(&self, symbol: S) -> Result<Vec<LeverageBracket>>
     where
         S: Into<Option<String>>,
@@ -1193,6 +1329,8 @@ impl FuturesAccount {
     }
 
     /// Position ADL quantile estimation (`GET /fapi/v1/adlQuantile`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#position-adl-quantile-estimation>
     pub fn get_adl_quantile<S>(&self, symbol: S) -> Result<Vec<AdlQuantile>>
     where
         S: Into<Option<String>>,
@@ -1207,6 +1345,8 @@ impl FuturesAccount {
     }
 
     /// Futures trading quantitative rules indicators (`GET /fapi/v1/apiTradingStatus`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#futures-trading-quantitative-rules-indicators>
     pub fn get_api_trading_status<S>(&self, symbol: S) -> Result<ApiTradingStatus>
     where
         S: Into<Option<String>>,
@@ -1221,6 +1361,8 @@ impl FuturesAccount {
     }
 
     /// Current order count usage (`GET /fapi/v1/rateLimit/order`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#query-user-rate-limit>
     pub fn get_order_rate_limits(&self) -> Result<Vec<OrderRateLimit>> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1230,6 +1372,8 @@ impl FuturesAccount {
     /// Position margin change history (`GET /fapi/v1/positionMargin/history`), last 30 days.
     ///
     /// `change_type`: 1 for added margin, 2 for reduced margin.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#get-position-margin-change-history>
     pub fn get_position_margin_history<S, C, T1, T2, L>(
         &self, symbol: S, change_type: C, start_time: T1, end_time: T2, limit: L,
     ) -> Result<Vec<PositionMarginChange>>
@@ -1259,6 +1403,7 @@ impl FuturesAccount {
             .get_signed(API::Futures(Futures::PositionMarginHistory), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#change-initial-leverage>
     pub fn change_initial_leverage<S>(
         &self, symbol: S, leverage: u8,
     ) -> Result<ChangeLeverageResponse>
@@ -1274,6 +1419,7 @@ impl FuturesAccount {
             .post_signed(API::Futures(Futures::ChangeInitialLeverage), request)
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#change-margin-type>
     pub fn change_margin_type<S>(&self, symbol: S, isolated: bool) -> Result<()>
     where
         S: Into<String>,
@@ -1289,6 +1435,7 @@ impl FuturesAccount {
             .map(|_| ())
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#modify-isolated-position-margin>
     pub fn change_position_margin<S>(
         &self, symbol: S, amount: f64, is_adding_margin: bool,
     ) -> Result<()>
@@ -1308,6 +1455,8 @@ impl FuturesAccount {
     }
 
     /// Switch between One-way (`false`) and Hedge (`true`) position mode.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#change-position-mode>
     pub fn change_position_mode(&self, dual_side_position: bool) -> Result<()> {
         let mut parameters: BTreeMap<String, String> = BTreeMap::new();
         let dual_side = if dual_side_position { "true" } else { "false" };
@@ -1320,6 +1469,8 @@ impl FuturesAccount {
     }
 
     /// Current position mode (`GET /fapi/v1/positionSide/dual`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-current-position-mode>
     pub fn get_position_mode(&self) -> Result<PositionMode> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1328,6 +1479,8 @@ impl FuturesAccount {
 
     /// Switch between Single-Asset (`false`) and Multi-Assets (`true`) margin mode
     /// (`POST /fapi/v1/multiAssetsMargin`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#change-multi-assets-mode>
     pub fn change_multi_assets_margin(&self, multi_assets_margin: bool) -> Result<CodeMsg> {
         let mut parameters: BTreeMap<String, String> = BTreeMap::new();
         parameters.insert("multiAssetsMargin".into(), multi_assets_margin.to_string());
@@ -1337,6 +1490,8 @@ impl FuturesAccount {
     }
 
     /// Current margin mode (`GET /fapi/v1/multiAssetsMargin`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-current-multi-assets-mode>
     pub fn get_multi_assets_margin(&self) -> Result<MultiAssetsMargin> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
@@ -1344,6 +1499,8 @@ impl FuturesAccount {
     }
 
     /// Toggle BNB fee burn on futures trades (`POST /fapi/v1/feeBurn`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#toggle-bnb-burn-on-futures-trade>
     pub fn set_fee_burn(&self, fee_burn: bool) -> Result<CodeMsg> {
         let mut parameters: BTreeMap<String, String> = BTreeMap::new();
         parameters.insert("feeBurn".into(), fee_burn.to_string());
@@ -1353,12 +1510,15 @@ impl FuturesAccount {
     }
 
     /// BNB fee burn status (`GET /fapi/v1/feeBurn`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-bnb-burn-status>
     pub fn get_fee_burn(&self) -> Result<FeeBurn> {
         let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
         self.client
             .get_signed(API::Futures(Futures::FeeBurn), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#cancel-all-open-orders>
     pub fn cancel_all_open_orders<S>(&self, symbol: S) -> Result<()>
     where
         S: Into<String>,
@@ -1371,6 +1531,7 @@ impl FuturesAccount {
             .map(|_| ())
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#current-all-open-orders>
     pub fn get_all_open_orders<S>(&self, symbol: S) -> Result<Vec<crate::futures::model::Order>>
     where
         S: Into<String>,
@@ -1382,6 +1543,7 @@ impl FuturesAccount {
             .get_signed(API::Futures(Futures::OpenOrders), Some(request))
     }
 
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-income-history>
     pub fn get_income(
         &self, income_request: IncomeRequest,
     ) -> Result<Vec<crate::futures::model::Income>> {
@@ -1405,5 +1567,200 @@ impl FuturesAccount {
         let request = build_signed_request(parameters, self.recv_window)?;
         self.client
             .get_signed(API::Futures(Futures::Income), Some(request))
+    }
+
+    fn get_download_id(
+        &self, endpoint: Futures, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("startTime".into(), start_time.to_string());
+        parameters.insert("endTime".into(), end_time.to_string());
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(endpoint), Some(request))
+    }
+
+    fn get_download_link(&self, endpoint: Futures, download_id: String) -> Result<DownloadLink> {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("downloadId".into(), download_id);
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(endpoint), Some(request))
+    }
+
+    /// Request a download of the order history between two timestamps in milliseconds, at
+    /// most one year apart (`GET /fapi/v1/order/asyn`). Limited to 10 requests per month.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-download-id-for-futures-order-history>
+    pub fn get_order_history_download_id(
+        &self, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        self.get_download_id(Futures::OrderAsyn, start_time, end_time)
+    }
+
+    /// Download link of an order history request (`GET /fapi/v1/order/asyn/id`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-futures-order-history-download-link-by-id>
+    pub fn get_order_history_download_link<S>(&self, download_id: S) -> Result<DownloadLink>
+    where
+        S: Into<String>,
+    {
+        self.get_download_link(Futures::OrderAsynId, download_id.into())
+    }
+
+    /// Request a download of the trade history (`GET /fapi/v1/trade/asyn`). Limited to 5
+    /// requests per month.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-download-id-for-futures-trade-history>
+    pub fn get_trade_history_download_id(
+        &self, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        self.get_download_id(Futures::TradeAsyn, start_time, end_time)
+    }
+
+    /// Download link of a trade history request (`GET /fapi/v1/trade/asyn/id`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-futures-trade-download-link-by-id>
+    pub fn get_trade_history_download_link<S>(&self, download_id: S) -> Result<DownloadLink>
+    where
+        S: Into<String>,
+    {
+        self.get_download_link(Futures::TradeAsynId, download_id.into())
+    }
+
+    /// Request a download of the transaction (income) history (`GET /fapi/v1/income/asyn`).
+    /// Limited to 5 requests per month.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-download-id-for-futures-transaction-history>
+    pub fn get_income_history_download_id(
+        &self, start_time: u64, end_time: u64,
+    ) -> Result<DownloadId> {
+        self.get_download_id(Futures::IncomeAsyn, start_time, end_time)
+    }
+
+    /// Download link of a transaction history request (`GET /fapi/v1/income/asyn/id`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account#get-futures-transaction-history-download-link-by-id>
+    pub fn get_income_history_download_link<S>(&self, download_id: S) -> Result<DownloadLink>
+    where
+        S: Into<String>,
+    {
+        self.get_download_link(Futures::IncomeAsynId, download_id.into())
+    }
+
+    /// Pairs that can be converted in the futures wallet (`GET /fapi/v1/convert/exchangeInfo`).
+    /// At least one of `from_asset` and `to_asset` should be given.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/convert#list-all-convert-pairs>
+    pub fn get_convert_pairs<F, T>(&self, from_asset: F, to_asset: T) -> Result<Vec<ConvertPair>>
+    where
+        F: Into<Option<String>>,
+        T: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(asset) = from_asset.into() {
+            parameters.insert("fromAsset".into(), asset);
+        }
+        if let Some(asset) = to_asset.into() {
+            parameters.insert("toAsset".into(), asset);
+        }
+        let request = crate::util::build_request(parameters);
+        self.client
+            .get(API::Futures(Futures::ConvertExchangeInfo), Some(request))
+    }
+
+    /// Request a convert quote (`POST /fapi/v1/convert/getQuote`).
+    ///
+    /// Exactly one of `from_amount` and `to_amount` must be given. `valid_time` is `10s`
+    /// (default), `30s`, `1m` or `2m`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/convert#send-quote-request>
+    pub fn get_convert_quote<F, T, A1, A2, V>(
+        &self, from_asset: F, to_asset: T, from_amount: A1, to_amount: A2, valid_time: V,
+    ) -> Result<ConvertQuote>
+    where
+        F: Into<String>,
+        T: Into<String>,
+        A1: Into<Option<f64>>,
+        A2: Into<Option<f64>>,
+        V: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("fromAsset".into(), from_asset.into());
+        parameters.insert("toAsset".into(), to_asset.into());
+        if let Some(amount) = from_amount.into() {
+            parameters.insert("fromAmount".into(), amount.to_string());
+        }
+        if let Some(amount) = to_amount.into() {
+            parameters.insert("toAmount".into(), amount.to_string());
+        }
+        if let Some(valid_time) = valid_time.into() {
+            parameters.insert("validTime".into(), valid_time);
+        }
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .post_signed(API::Futures(Futures::ConvertGetQuote), request)
+    }
+
+    /// Accept a convert quote (`POST /fapi/v1/convert/acceptQuote`). This executes the
+    /// conversion.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/convert#accept-the-offered-quote>
+    pub fn accept_convert_quote<S>(&self, quote_id: S) -> Result<ConvertAccepted>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("quoteId".into(), quote_id.into());
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .post_signed(API::Futures(Futures::ConvertAcceptQuote), request)
+    }
+
+    /// Status of a convert order (`GET /fapi/v1/convert/orderStatus`), by `order_id` or by
+    /// `quote_id`.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/convert#order-status>
+    pub fn get_convert_order_status<O, Q>(
+        &self, order_id: O, quote_id: Q,
+    ) -> Result<ConvertOrderStatus>
+    where
+        O: Into<Option<String>>,
+        Q: Into<Option<String>>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(id) = order_id.into() {
+            parameters.insert("orderId".into(), id);
+        }
+        if let Some(id) = quote_id.into() {
+            parameters.insert("quoteId".into(), id);
+        }
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(Futures::ConvertOrderStatus), Some(request))
+    }
+
+    /// Classic Portfolio Margin account information (`GET /fapi/v1/pmAccountInfo`).
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/portfolio-margin-endpoints#classic-portfolio-margin-account-information>
+    pub fn get_pm_account_info<S>(&self, asset: S) -> Result<PmAccountInfo>
+    where
+        S: Into<String>,
+    {
+        let mut parameters: BTreeMap<String, String> = BTreeMap::new();
+        parameters.insert("asset".into(), asset.into());
+        let request = build_signed_request(parameters, self.recv_window)?;
+        self.client
+            .get_signed(API::Futures(Futures::PmAccountInfo), Some(request))
+    }
+
+    /// Sign the TradFi-Perps agreement (`POST /fapi/v1/stock/contract`), required once
+    /// before trading TradFi perpetual contracts.
+    ///
+    /// Binance API docs: <https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade#futures-tradfi-perps-contract>
+    pub fn sign_tradfi_perps_agreement(&self) -> Result<CodeMsg> {
+        let request = build_signed_request(BTreeMap::new(), self.recv_window)?;
+        self.client
+            .post_signed(API::Futures(Futures::StockContract), request)
     }
 }
