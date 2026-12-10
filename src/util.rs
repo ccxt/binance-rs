@@ -112,9 +112,9 @@ pub fn generate_uuid22() -> String {
 }
 
 pub fn uuid_spot() -> String {
-    format!("x-HNA2TXFJ{}", generate_uuid22())
+    format!("x-TKT5PX2F{}", generate_uuid22())
 }
 
 pub fn uuid_futures() -> String {
-    format!("x-Cb7ytekJ{}", generate_uuid22())
+    format!("x-cvBPrNm9{}", generate_uuid22())
 }

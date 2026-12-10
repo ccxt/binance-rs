@@ -188,9 +188,9 @@ fn spot_opo_order_list() {
     let mock = server
         .mock("POST", "/api/v3/orderList/opo")
         .match_query(Matcher::Regex(
-            "pendingClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+&pendingPrice=120000&pendingSide=SELL&\
+            "pendingClientOrderId=x-TKT5PX2F[A-Za-z0-9]+&pendingPrice=120000&pendingSide=SELL&\
              pendingTimeInForce=GTC&pendingType=LIMIT&recvWindow=1234&symbol=BTCUSDT&\
-             timestamp=\\d+&workingClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+&workingPrice=100000&\
+             timestamp=\\d+&workingClientOrderId=x-TKT5PX2F[A-Za-z0-9]+&workingPrice=100000&\
              workingQuantity=0.01&workingQuoteNotionalLimit=1500&workingSide=BUY&\
              workingTimeInForce=GTC&workingType=LIMIT&signature=.*"
                 .into(),
@@ -228,13 +228,13 @@ fn spot_opoco_order_list() {
     let mock = server
         .mock("POST", "/api/v3/orderList/opoco")
         .match_query(Matcher::Regex(
-            "pendingAboveClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+&\
+            "pendingAboveClientOrderId=x-TKT5PX2F[A-Za-z0-9]+&\
              pendingAbovePegOffsetType=PRICE_LEVEL&pendingAbovePegOffsetValue=1&\
              pendingAbovePegPriceType=PRIMARY_PEG&pendingAbovePrice=120000&\
-             pendingAboveType=LIMIT_MAKER&pendingBelowClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+&\
+             pendingAboveType=LIMIT_MAKER&pendingBelowClientOrderId=x-TKT5PX2F[A-Za-z0-9]+&\
              pendingBelowStopPrice=90000&pendingBelowType=STOP_LOSS&pendingSide=SELL&\
              recvWindow=1234&symbol=BTCUSDT&timestamp=\\d+&\
-             workingClientOrderId=x-HNA2TXFJ[A-Za-z0-9]+&workingPrice=100000&\
+             workingClientOrderId=x-TKT5PX2F[A-Za-z0-9]+&workingPrice=100000&\
              workingQuantity=0.01&workingSide=BUY&workingTimeInForce=GTC&workingType=LIMIT&\
              signature=.*"
                 .into(),

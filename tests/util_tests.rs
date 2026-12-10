@@ -63,7 +63,7 @@ mod tests {
     #[test]
     fn percent_encode_keeps_unreserved_and_encodes_the_rest() {
         assert_eq!(percent_encode("BTCUSDT"), "BTCUSDT");
-        assert_eq!(percent_encode("x-HNA2TXFJabc_1.2~"), "x-HNA2TXFJabc_1.2~");
+        assert_eq!(percent_encode("x-TKT5PX2Fabc_1.2~"), "x-TKT5PX2Fabc_1.2~");
         assert_eq!(
             percent_encode(r#"["BTCUSDT","BNBUSDT"]"#),
             "%5B%22BTCUSDT%22%2C%22BNBUSDT%22%5D"
