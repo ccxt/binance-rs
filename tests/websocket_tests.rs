@@ -237,6 +237,10 @@ fn futures_stream_routes() {
         FuturesStreamRoute::Market
     );
     assert_eq!(
+        FuturesStreamRoute::for_stream("btcusdt@trade"),
+        FuturesStreamRoute::Public
+    );
+    assert_eq!(
         FuturesStreamRoute::for_stream("btcusdt@markPrice@1s"),
         FuturesStreamRoute::Market
     );
