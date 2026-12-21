@@ -1,9 +1,9 @@
 use crate::errors::Result;
 use crate::config::Config;
 use crate::model::{
-    AccountUpdateEvent, AggrTradesEvent, BookTickerEvent, ContinuousKlineEvent, DayTickerEvent,
-    DepthOrderBookEvent, IndexKlineEvent, IndexPriceEvent, KlineEvent, LiquidationEvent,
-    MarkPriceEvent, MiniTickerEvent, OrderBook, TradeEvent, UserDataStreamExpiredEvent,
+    AccountUpdateEvent, AggrTradesEvent, ContinuousKlineEvent, DayTickerEvent, DepthOrderBookEvent,
+    IndexKlineEvent, IndexPriceEvent, KlineEvent, LiquidationEvent, MarkPriceEvent,
+    MiniTickerEvent, OrderBook, TradeEvent, UserDataStreamExpiredEvent,
 };
 use crate::futures::model;
 use crate::futures::model::{
@@ -59,7 +59,9 @@ impl FuturesStreamRoute {
         if stream == "!bookTicker" ||
             name.starts_with("bookTicker") ||
             name.starts_with("depth") ||
-            name.starts_with("rpiDepth")
+            name.starts_with("rpiDepth") ||
+            // `@trade` is served on the public entry point, not `/market`.
+            name == "trade"
         {
             FuturesStreamRoute::Public
         } else if stream.contains('@') || stream.starts_with('!') || stream == "tradingSession" {
@@ -163,7 +165,7 @@ pub enum FuturesWebsocketEvent {
     IndexKline(IndexKlineEvent),
     Liquidation(LiquidationEvent),
     DepthOrderBook(DepthOrderBookEvent),
-    BookTicker(BookTickerEvent),
+    BookTicker(model::BookTickerEvent),
     UserDataStreamExpiredEvent(UserDataStreamExpiredEvent),
 }
 
@@ -178,7 +180,7 @@ pub struct FuturesWebSockets<'a> {
 enum FuturesEvents {
     Vec(Vec<DayTickerEvent>),
     DayTickerEvent(DayTickerEvent),
-    BookTickerEvent(BookTickerEvent),
+    BookTickerEvent(model::BookTickerEvent),
     MiniTickerEvent(MiniTickerEvent),
     VecMiniTickerEvent(Vec<MiniTickerEvent>),
     AccountUpdateEvent(AccountUpdateEvent),
@@ -413,6 +415,8 @@ impl<'a> FuturesWebSockets<'a> {
                 }
             };
             (self.handler)(action)?;
+        } else {
+            eprintln!("Unparsed futures websocket message: raw={}", msg);
         }
         Ok(())
     }

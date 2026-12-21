@@ -215,6 +215,26 @@ fn futures_mark_price_stream_with_moving_average() {
 }
 
 #[test]
+fn futures_book_ticker_preserves_event_and_transaction_time() {
+    let msg = r#"{"e":"bookTicker","E":1721895408092,"T":1721895408214,"u":123456789,"s":"BTCUSDT","b":"111222.11","B":"0.100","a":"111222.12","A":"0.200"}"#;
+    let events = futures_events(&[msg]);
+    assert_eq!(events.len(), 1);
+    assert!(
+        matches!(&events[0], FuturesWebsocketEvent::BookTicker(e) if e.event_time == 1721895408092 && e.transaction_time == 1721895408214 && e.symbol == "BTCUSDT" && e.best_bid == "111222.11")
+    );
+}
+
+#[test]
+fn spot_book_ticker_parses_without_event_or_transaction_time() {
+    let msg = r#"{"e":"bookTicker","u":123456789,"s":"BTCUSDT","b":"111222.11","B":"0.100","a":"111222.12","A":"0.200"}"#;
+    let events = spot_events(&[msg]);
+    assert_eq!(events.len(), 1);
+    assert!(
+        matches!(&events[0], WebsocketEvent::BookTicker(e) if e.symbol == "BTCUSDT" && e.best_bid == "111222.11")
+    );
+}
+
+#[test]
 fn futures_stream_routes() {
     assert_eq!(
         FuturesStreamRoute::for_stream("btcusdt@depth"),
@@ -235,6 +255,10 @@ fn futures_stream_routes() {
     assert_eq!(
         FuturesStreamRoute::for_stream("btcusdt@aggTrade"),
         FuturesStreamRoute::Market
+    );
+    assert_eq!(
+        FuturesStreamRoute::for_stream("btcusdt@trade"),
+        FuturesStreamRoute::Public
     );
     assert_eq!(
         FuturesStreamRoute::for_stream("btcusdt@markPrice@1s"),

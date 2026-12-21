@@ -419,6 +419,8 @@ impl<'a> WebSockets<'a> {
                 Events::DepthOrderBookEvent(v) => WebsocketEvent::DepthOrderBook(v),
             };
             (self.handler)(action)?;
+        } else {
+            eprintln!("Unparsed spot websocket message: raw={}", msg);
         }
         Ok(())
     }
