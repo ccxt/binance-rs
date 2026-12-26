@@ -1739,6 +1739,7 @@ impl Account {
     }
 
     // Trade history starting from selected date
+    /// `start_time` is a Unix timestamp in milliseconds.
     /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-trades>
     pub fn trade_history_from<S>(&self, symbol: S, start_time: u64) -> Result<Vec<TradeHistory>>
     where
@@ -1757,6 +1758,7 @@ impl Account {
     }
 
     // Trade history starting from selected time to some time
+    /// Both timestamps are Unix milliseconds.
     /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/rest-api/account-endpoints#my-trades>
     pub fn trade_history_from_to<S>(
         &self, symbol: S, start_time: u64, end_time: u64,

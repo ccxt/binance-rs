@@ -42,6 +42,13 @@ mod tests {
     }
 
     #[test]
+    fn start_time_validation_uses_milliseconds() {
+        let now = get_timestamp_now().unwrap();
+        assert!(is_start_time_valid(&(now - 60_000)));
+        assert!(!is_start_time_valid(&(now + 60_000)));
+    }
+
+    #[test]
     fn to_i64() {
         let value_max = serde_json::json!(i64::MAX);
         let value_min = serde_json::json!(i64::MIN);

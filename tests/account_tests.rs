@@ -911,6 +911,46 @@ mod tests {
     }
 
     #[test]
+    fn trade_history_from_accepts_millisecond_timestamp() {
+        let mut server = Server::new();
+        let mock = server
+            .mock("GET", "/api/v3/myTrades")
+            .match_query(Matcher::Regex(
+                r"recvWindow=1234&startTime=1499865500000&symbol=BTCUSDT&timestamp=\d+".into(),
+            ))
+            .with_body_from_file("tests/mocks/account/trade_history.json")
+            .create();
+        let config = Config::default()
+            .set_rest_api_endpoint(server.url())
+            .set_recv_window(1234);
+        let account: Account = Binance::new_with_config(None, None, &config);
+        let trades = account.trade_history_from("BTCUSDT", 1499865500000).unwrap();
+        mock.assert();
+        assert_eq!(trades.len(), 1);
+    }
+
+    #[test]
+    fn trade_history_from_to_accepts_millisecond_timestamp() {
+        let mut server = Server::new();
+        let mock = server
+            .mock("GET", "/api/v3/myTrades")
+            .match_query(Matcher::Regex(
+                r"recvWindow=1234&startTime=1499865500000&symbol=BTCUSDT&timestamp=\d+".into(),
+            ))
+            .with_body_from_file("tests/mocks/account/trade_history.json")
+            .create();
+        let config = Config::default()
+            .set_rest_api_endpoint(server.url())
+            .set_recv_window(1234);
+        let account: Account = Binance::new_with_config(None, None, &config);
+        let trades = account
+            .trade_history_from_to("BTCUSDT", 1499865500000, 1499865600000)
+            .unwrap();
+        mock.assert();
+        assert_eq!(trades.len(), 1);
+    }
+
+    #[test]
     fn get_account_with_params_parses_new_fields() {
         let mut server = Server::new();
         let mock = server
