@@ -128,6 +128,41 @@ fn user_data_stream_subscribe_request_is_signed_over_sorted_params() {
     );
 }
 
+/// A server that sends pings and goes away without reading the pongs.
+fn dropping_ping_server() -> String {
+    use std::io::Write;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        // Unmasked ping frames without a payload, all delivered in a single packet
+        socket
+            .get_mut()
+            .write_all(&[0x89, 0x00].repeat(200))
+            .unwrap();
+    });
+    url
+}
+
+#[test]
+fn losing_the_connection_while_answering_a_ping_is_an_error() {
+    let running = std::sync::atomic::AtomicBool::new(true);
+
+    let config = Config::default().set_ws_endpoint(dropping_ping_server());
+    let mut spot = WebSockets::new(|_| Ok(()));
+    spot.connect_with_config("btcusdt@trade", &config).unwrap();
+    assert!(spot.event_loop(&running).is_err());
+
+    let config = Config::default().set_futures_ws_endpoint(dropping_ping_server());
+    let mut futures = FuturesWebSockets::new(|_| Ok(()));
+    futures
+        .connect_with_config(&FuturesMarket::USDM, "btcusdt@trade", &config)
+        .unwrap();
+    assert!(futures.event_loop(&running).is_err());
+}
+
 #[test]
 fn config_has_ws_api_endpoints() {
     assert_eq!(
