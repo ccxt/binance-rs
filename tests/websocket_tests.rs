@@ -279,3 +279,30 @@ fn futures_stream_routes() {
         "wss://dstream.binance.com/ws/btcusd_perp@aggTrade"
     );
 }
+
+const MINI_TICKER: &str = r#"{"e":"24hrMiniTicker","E":1798733474018,"s":"BTCUSDT","c":"49398.84","o":"48780.31","h":"51691.63","l":"48198.09","v":"29272.91","q":"1474750026.32"}"#;
+
+#[test]
+fn spot_mini_tickers_are_delivered() {
+    let array = format!("[{}]", MINI_TICKER);
+    let events = spot_events(&[MINI_TICKER, &array]);
+    assert_eq!(events.len(), 2);
+    assert!(matches!(&events[0], WebsocketEvent::MiniTicker(t) if t.close == "49398.84"));
+    assert!(matches!(&events[1], WebsocketEvent::MiniTickerAll(t) if t[0].symbol == "BTCUSDT"));
+}
+
+#[test]
+fn futures_day_tickers_are_not_mini_tickers() {
+    // Futures tickers have no `x`, `b`, `B`, `a` and `A`.
+    let ticker = r#"{"e":"24hrTicker","E":1798733474018,"s":"BTCUSDT","p":"618.53","P":"1.268","w":"50379.35","c":"49398.84","Q":"0.002","o":"48780.31","h":"51691.63","l":"48198.09","v":"29272.91","q":"1474750026.32","O":1798647060000,"C":1798733474015,"F":10,"L":20,"n":11}"#;
+    let tickers = format!("[{}]", ticker);
+    let mini_tickers = format!("[{}]", MINI_TICKER);
+    let events = futures_events(&[ticker, &tickers, MINI_TICKER, &mini_tickers]);
+    assert_eq!(events.len(), 4);
+    assert!(
+        matches!(&events[0], FuturesWebsocketEvent::DayTicker(t) if t.price_change_percent == "1.268" && t.num_trades == 11 && t.best_bid.is_empty())
+    );
+    assert!(matches!(&events[1], FuturesWebsocketEvent::DayTickerAll(t) if t.len() == 1));
+    assert!(matches!(&events[2], FuturesWebsocketEvent::MiniTicker(t) if t.close == "49398.84"));
+    assert!(matches!(&events[3], FuturesWebsocketEvent::MiniTickerAll(t) if t.len() == 1));
+}

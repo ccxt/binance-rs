@@ -528,10 +528,11 @@ ws.disconnect()?;
 ```
 
 Stream names: `<symbol>@trade`, `@aggTrade`, `@blockTrade`, `@kline_<interval>`, `@depth`,
-`@depth<levels>`, `@bookTicker`, `@ticker`, `@ticker_<window>`, `!ticker@arr`.
+`@depth<levels>`, `@bookTicker`, `@ticker`, `@miniTicker`, `@ticker_<window>`, `!ticker@arr`,
+`!miniTicker@arr`.
 
 `WebsocketEvent` variants: `AggrTrades`, `Trade`, `BlockTrade`, `OrderBook`, `DayTicker`,
-`DayTickerAll`, `WindowTicker`, `WindowTickerAll`, `Kline`, `DepthOrderBook`, `BookTicker`,
+`DayTickerAll`, `MiniTicker`, `MiniTickerAll`, `WindowTicker`, `WindowTickerAll`, `Kline`, `DepthOrderBook`, `BookTicker`,
 and for the account `OrderTrade` (`executionReport`), `OutboundAccountPosition`,
 `SpotBalanceUpdate`, `ListStatus`, `ExternalLockUpdate`, `EventStreamTerminated`,
 `ListenKeyExpired`, `ServerShutdown`.
