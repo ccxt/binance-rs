@@ -697,7 +697,7 @@ Every method returns `binance::errors::Result<T>`. Deprecated methods (kept for 
 
 **`Savings`** (`binance::savings`): `get_all_coins`, `asset_detail`, `deposit_address`, `transfer_funds`
 
-**`WebSockets`** (`binance::websockets`): `connect`, `connect_with_config`, `connect_multiple_streams`, `connect_user_data_stream`, `connect_user_data_stream_with_filter`, `event_loop`, `disconnect`. Events: `executionReport`, `outboundAccountPosition`, `balanceUpdate`, `listStatus`, `externalLockUpdate`, `eventStreamTerminated`, `serverShutdown`, aggTrade, trade, blockTrade, kline, depth, book ticker, mini/24h/rolling-window tickers.
+**`WebSockets`** (`binance::websockets`): `connect`, `connect_with_config`, `connect_multiple_streams`, `connect_multiple_streams_with_config`, `connect_user_data_stream`, `connect_user_data_stream_with_filter`, `event_loop`, `disconnect`. Events: `executionReport`, `outboundAccountPosition`, `balanceUpdate`, `listStatus`, `externalLockUpdate`, `eventStreamTerminated`, `serverShutdown`, aggTrade, trade, blockTrade, kline, depth, book ticker, mini/24h/rolling-window tickers.
 
 #### USDⓈ-M Futures
 

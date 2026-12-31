@@ -215,6 +215,25 @@ fn futures_mark_price_stream_with_moving_average() {
 }
 
 #[test]
+fn multiple_streams_url_uses_the_configured_host() {
+    let streams = ["btcusdt@trade".to_string(), "ethusdt@kline_1m".to_string()];
+    for (config, host) in [
+        (Config::default(), "wss://stream.binance.com"),
+        (Config::testnet(), "wss://testnet.binance.vision"),
+        (Config::demo(), "wss://demo-stream.binance.com"),
+        (
+            Config::default().set_ws_endpoint("wss://data-stream.binance.vision/ws/"),
+            "wss://data-stream.binance.vision",
+        ),
+    ] {
+        assert_eq!(
+            binance::websockets::multiple_streams_url(&config.ws_endpoint, &streams),
+            format!("{}/stream?streams=btcusdt@trade/ethusdt@kline_1m", host)
+        );
+    }
+}
+
+#[test]
 fn futures_stream_routes() {
     assert_eq!(
         FuturesStreamRoute::for_stream("btcusdt@depth"),

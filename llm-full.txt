@@ -523,6 +523,7 @@ let mut ws = WebSockets::new(|event: WebsocketEvent| {
 ws.connect("btcusdt@trade")?;
 // or several: ws.connect_multiple_streams(&["btcusdt@trade".into(), "ethusdt@kline_1m".into()])?;
 // or another host: ws.connect_with_config("btcusdt@trade", &Config::demo())?;
+// or several on another host: ws.connect_multiple_streams_with_config(&streams, &Config::demo())?;
 ws.event_loop(&keep_running)?;
 ws.disconnect()?;
 ```
@@ -881,6 +882,7 @@ Spot: websocket streams and user data stream. Source: src/websockets.rs
 - `connect(subscription: &str) -> Result<()>`
 - `connect_with_config(subscription: &str, config: &Config) -> Result<()>`
 - `connect_multiple_streams(endpoints: &[String]) -> Result<()>`
+- `connect_multiple_streams_with_config(endpoints: &[String], config: &Config) -> Result<()>`
 - `connect_user_data_stream(api_key: &str, secret_key: &str, config: &Config) -> Result<()>`
   Subscribe to the account's user data stream through the Spot WebSocket API (`userDataStream.subscribe.signature`).
 - `connect_user_data_stream_with_filter(api_key: &str, secret_key: &str, config: &Config, filter: &UserDataStreamFilter) -> Result<()>`
