@@ -1808,6 +1808,13 @@ impl Account {
             order_parameters.insert("newClientOrderId".into(), uuid);
         }
 
+        // Binance only answers `MARKET` and `LIMIT` orders in full by default. The other types
+        // default to `ACK`, which lacks most `Transaction` fields, so the order would be placed
+        // and then reported as a decoding error.
+        if !matches!(order.order_type, OrderType::Limit | OrderType::Market) {
+            order_parameters.insert("newOrderRespType".into(), "FULL".into());
+        }
+
         if let Some(params) = request_params {
             for (key, value) in params {
                 order_parameters.insert(key, value);

@@ -663,6 +663,84 @@ mod tests {
     }
 
     #[test]
+    fn stop_limit_orders_request_a_full_response() {
+        let mut server = Server::new();
+        // Without `newOrderRespType=FULL`, Binance answers these order types with an `ACK`.
+        let ack = r#"{"symbol":"LTCBTC","orderId":1,"orderListId":-1,"clientOrderId":"a","transactTime":1507725176595}"#;
+        let ack_mock = server
+            .mock("POST", "/api/v3/order")
+            .match_query(Matcher::Any)
+            .with_body(ack)
+            .expect(0)
+            .create();
+        let full_mock = server
+            .mock("POST", "/api/v3/order")
+            .match_query(Matcher::UrlEncoded(
+                "newOrderRespType".into(),
+                "FULL".into(),
+            ))
+            .with_body_from_file("tests/mocks/account/stop_limit_buy.json")
+            .expect(3)
+            .create();
+
+        let config = Config::default().set_rest_api_endpoint(server.url());
+        let account: Account = Binance::new_with_config(None, None, &config);
+        account
+            .stop_limit_buy_order("LTCBTC", 1, 0.1, 0.09, TimeInForce::GTC)
+            .unwrap();
+        account
+            .stop_limit_sell_order("LTCBTC", 1, 0.1, 0.09, TimeInForce::GTC)
+            .unwrap();
+        account
+            .custom_order(
+                "LTCBTC",
+                1,
+                0.1,
+                Some(0.09),
+                OrderSide::Sell,
+                OrderType::TakeProfitLimit,
+                TimeInForce::GTC,
+                None,
+            )
+            .unwrap();
+
+        full_mock.assert();
+        ack_mock.assert();
+    }
+
+    #[test]
+    fn custom_order_params_override_the_response_type() {
+        let mut server = Server::new();
+        let mock = server
+            .mock("POST", "/api/v3/order")
+            .match_query(Matcher::UrlEncoded(
+                "newOrderRespType".into(),
+                "RESULT".into(),
+            ))
+            .with_body_from_file("tests/mocks/account/stop_limit_buy.json")
+            .create();
+
+        let config = Config::default().set_rest_api_endpoint(server.url());
+        let account: Account = Binance::new_with_config(None, None, &config);
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("newOrderRespType".to_string(), "RESULT".to_string());
+        account
+            .custom_order_with_params(
+                "LTCBTC",
+                1,
+                0.1,
+                Some(0.09),
+                OrderSide::Buy,
+                OrderType::StopLossLimit,
+                TimeInForce::GTC,
+                None,
+                params,
+            )
+            .unwrap();
+        mock.assert();
+    }
+
+    #[test]
     fn test_stop_limit_buy_order() {
         let mut server = Server::new();
         let mock_test_stop_limit_buy_order = server.mock("POST", "/api/v3/order/test")

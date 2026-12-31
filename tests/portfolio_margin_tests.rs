@@ -374,3 +374,20 @@ fn margin_orders() {
         m.assert();
     }
 }
+
+#[test]
+fn margin_stop_orders_request_a_full_response() {
+    let mut server = Server::new();
+    let mock = server
+        .mock("POST", "/papi/v1/margin/order")
+        .match_query(Matcher::UrlEncoded(
+            "newOrderRespType".into(),
+            "FULL".into(),
+        ))
+        .with_body_from_file("tests/mocks/portfolio_margin/margin_order.json")
+        .create();
+    let mut req = MarginOrderRequest::new("BTCUSDT", OrderSide::Sell, SpotOrderType::StopLossLimit);
+    req.quantity = Some(10.0);
+    client(&server).margin_order(req).unwrap();
+    mock.assert();
+}

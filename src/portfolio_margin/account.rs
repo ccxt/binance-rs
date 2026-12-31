@@ -981,7 +981,13 @@ impl PortfolioMargin {
             "newClientOrderId".into(),
             req.new_client_order_id.unwrap_or_else(uuid_spot),
         );
-        insert_opt(&mut p, "newOrderRespType", req.new_order_resp_type);
+        // Only `MARKET` and `LIMIT` orders are answered in full by default; the `ACK` of the other
+        // types lacks most `MarginOrder` fields and would be reported as a decoding error.
+        let resp_type = req.new_order_resp_type.or_else(|| {
+            (!matches!(req.order_type, SpotOrderType::Limit | SpotOrderType::Market))
+                .then(|| "FULL".into())
+        });
+        insert_opt(&mut p, "newOrderRespType", resp_type);
         insert_opt(
             &mut p,
             "sideEffectType",
