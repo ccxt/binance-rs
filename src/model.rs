@@ -1547,7 +1547,8 @@ pub struct DayTickerEvent {
     #[serde(rename = "w")]
     pub average_price: String,
 
-    #[serde(rename = "x")]
+    /// Only sent by the spot stream; empty on futures
+    #[serde(rename = "x", default)]
     pub prev_close: String,
 
     #[serde(rename = "c")]
@@ -1556,16 +1557,20 @@ pub struct DayTickerEvent {
     #[serde(rename = "Q")]
     pub current_close_qty: String,
 
-    #[serde(rename = "b")]
+    /// Only sent by the spot stream; empty on futures
+    #[serde(rename = "b", default)]
     pub best_bid: String,
 
-    #[serde(rename = "B")]
+    /// Only sent by the spot stream; empty on futures
+    #[serde(rename = "B", default)]
     pub best_bid_qty: String,
 
-    #[serde(rename = "a")]
+    /// Only sent by the spot stream; empty on futures
+    #[serde(rename = "a", default)]
     pub best_ask: String,
 
-    #[serde(rename = "A")]
+    /// Only sent by the spot stream; empty on futures
+    #[serde(rename = "A", default)]
     pub best_ask_qty: String,
 
     #[serde(rename = "o")]

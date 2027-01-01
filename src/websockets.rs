@@ -3,8 +3,8 @@ use crate::config::Config;
 use crate::model::{
     AccountUpdateEvent, AggrTradesEvent, BalanceUpdateEvent, BlockTradeEvent, BookTickerEvent,
     DayTickerEvent, WindowTickerEvent, DepthOrderBookEvent, ExternalLockUpdateEvent, GenericEvent,
-    KlineEvent, ListStatusEvent, OrderBook, OrderTradeEvent, OutboundAccountPositionEvent,
-    SpotBalanceUpdateEvent, TradeEvent,
+    KlineEvent, ListStatusEvent, MiniTickerEvent, OrderBook, OrderTradeEvent,
+    OutboundAccountPositionEvent, SpotBalanceUpdateEvent, TradeEvent,
 };
 use crate::signer::Signer;
 use crate::util::get_timestamp_now;
@@ -67,6 +67,10 @@ pub enum WebsocketEvent {
     OrderBook(OrderBook),
     DayTicker(DayTickerEvent),
     DayTickerAll(Vec<DayTickerEvent>),
+    /// `<symbol>@miniTicker`
+    MiniTicker(MiniTickerEvent),
+    /// `!miniTicker@arr`
+    MiniTickerAll(Vec<MiniTickerEvent>),
     WindowTicker(WindowTickerEvent),
     WindowTickerAll(Vec<WindowTickerEvent>),
     Kline(KlineEvent),
@@ -362,6 +366,19 @@ impl<'a> WebSockets<'a> {
             return Ok(());
         }
 
+        // `!miniTicker@arr`: its fields are a subset of the other ticker arrays.
+        if value
+            .get(0)
+            .and_then(|first| first.get("e"))
+            .and_then(|e| e.as_str()) ==
+            Some("24hrMiniTicker")
+        {
+            (self.handler)(WebsocketEvent::MiniTickerAll(serde_json::from_value(
+                value,
+            )?))?;
+            return Ok(());
+        }
+
         // User data stream events are dispatched by name: several of them share the same
         // shape, which an untagged enum cannot tell apart.
         if let Some(event_type) = value.get("e").and_then(|e| e.as_str()) {
@@ -392,6 +409,9 @@ impl<'a> WebSockets<'a> {
                 )?)),
                 // Same shape as a trade event, so it has to be told apart by name.
                 "blockTrade" => Some(WebsocketEvent::BlockTrade(serde_json::from_value(
+                    value.clone(),
+                )?)),
+                "24hrMiniTicker" => Some(WebsocketEvent::MiniTicker(serde_json::from_value(
                     value.clone(),
                 )?)),
                 _ => None,
