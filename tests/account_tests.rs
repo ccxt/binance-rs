@@ -662,6 +662,119 @@ mod tests {
         assert_eq!(transaction.side, "BUY");
     }
 
+    /// `POST /api/v3/order` with the documented `newOrderRespType` default: `FULL` for `MARKET`
+    /// and `LIMIT` orders, `ACK` for every other type.
+    fn order_response(request: &mockito::Request) -> Vec<u8> {
+        let query = request.path_and_query();
+        let param = |name: &str| {
+            query
+                .split(['?', '&'])
+                .find_map(|p| p.strip_prefix(&format!("{}=", name)))
+        };
+        let order_type = param("type").unwrap();
+        let default = match order_type {
+            "MARKET" | "LIMIT" => "FULL",
+            _ => "ACK",
+        };
+        let mut body = serde_json::json!({
+            "symbol": "BTCUSDT", "orderId": 28, "orderListId": -1,
+            "clientOrderId": param("newClientOrderId"), "transactTime": 1507725176595u64,
+        });
+        if param("newOrderRespType").unwrap_or(default) != "ACK" {
+            let more = serde_json::json!({
+                "price": param("price").unwrap_or("0.00000000"), "origQty": param("quantity"),
+                "executedQty": "0.00000000", "origQuoteOrderQty": "0.000000",
+                "cummulativeQuoteQty": "0.00000000", "status": "NEW", "timeInForce": "GTC",
+                "type": order_type, "side": param("side"), "workingTime": -1,
+                "selfTradePreventionMode": "NONE", "fills": [],
+            });
+            let more = more.as_object().unwrap().clone();
+            body.as_object_mut().unwrap().extend(more);
+        }
+        body.to_string().into_bytes()
+    }
+
+    #[test]
+    fn every_order_type_returns_the_placed_order() {
+        let mut server = Server::new();
+        let mock = server
+            .mock("POST", "/api/v3/order")
+            .match_query(Matcher::Any)
+            .with_body_from_request(order_response)
+            .expect(9)
+            .create();
+        let config = Config::default().set_rest_api_endpoint(server.url());
+        let account: Account = Binance::new_with_config(None, None, &config);
+
+        for (order_type, name, price, stop_price) in [
+            (OrderType::Limit, "LIMIT", 0.1, None),
+            (OrderType::Market, "MARKET", 0.0, None),
+            (OrderType::StopLoss, "STOP_LOSS", 0.0, Some(0.09)),
+            (OrderType::StopLossLimit, "STOP_LOSS_LIMIT", 0.1, Some(0.09)),
+            (OrderType::TakeProfit, "TAKE_PROFIT", 0.0, Some(0.09)),
+            (
+                OrderType::TakeProfitLimit,
+                "TAKE_PROFIT_LIMIT",
+                0.1,
+                Some(0.09),
+            ),
+            (OrderType::LimitMaker, "LIMIT_MAKER", 0.1, None),
+        ] {
+            let order = account
+                .custom_order(
+                    "BTCUSDT",
+                    1,
+                    price,
+                    stop_price,
+                    OrderSide::Sell,
+                    order_type,
+                    TimeInForce::GTC,
+                    Some("my-id".into()),
+                )
+                .unwrap_or_else(|e| panic!("{}: {}", name, e));
+            assert_eq!(order.type_name, name);
+            assert_eq!(order.client_order_id, "my-id");
+            assert!(approx_eq!(f64, order.price, price, ulps = 2));
+        }
+        let buy = account.stop_limit_buy_order("BTCUSDT", 1, 0.1, 0.09, TimeInForce::GTC);
+        assert_eq!(buy.unwrap().side, "BUY");
+        let sell = account.stop_limit_sell_order("BTCUSDT", 1, 0.1, 0.09, TimeInForce::GTC);
+        assert_eq!(sell.unwrap().side, "SELL");
+        mock.assert();
+    }
+
+    #[test]
+    fn custom_order_params_override_the_response_type() {
+        let mut server = Server::new();
+        let mock = server
+            .mock("POST", "/api/v3/order")
+            .match_query(Matcher::UrlEncoded(
+                "newOrderRespType".into(),
+                "RESULT".into(),
+            ))
+            .with_body_from_file("tests/mocks/account/stop_limit_buy.json")
+            .create();
+
+        let config = Config::default().set_rest_api_endpoint(server.url());
+        let account: Account = Binance::new_with_config(None, None, &config);
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("newOrderRespType".to_string(), "RESULT".to_string());
+        account
+            .custom_order_with_params(
+                "LTCBTC",
+                1,
+                0.1,
+                Some(0.09),
+                OrderSide::Buy,
+                OrderType::StopLossLimit,
+                TimeInForce::GTC,
+                None,
+                params,
+            )
+            .unwrap();
+        mock.assert();
+    }
+
     #[test]
     fn test_stop_limit_buy_order() {
         let mut server = Server::new();
