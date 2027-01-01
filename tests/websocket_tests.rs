@@ -164,6 +164,35 @@ fn losing_the_connection_while_answering_a_ping_is_an_error() {
 }
 
 #[test]
+fn pings_are_answered_with_their_payload() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket
+            .send(tungstenite::Message::Ping(b"1798817870016".to_vec()))
+            .unwrap();
+        let answer = socket.read().unwrap();
+        socket.close(None).unwrap();
+        // Finish the closing handshake so that the client gets the close frame
+        while socket.read().is_ok() {}
+        answer
+    });
+
+    let config = Config::default().set_ws_endpoint(url);
+    let mut ws = WebSockets::new(|_| Ok(()));
+    ws.connect_with_config("btcusdt@trade", &config).unwrap();
+    let result = ws.event_loop(&std::sync::atomic::AtomicBool::new(true));
+    assert!(result.unwrap_err().to_string().contains("Disconnected"));
+    drop(ws);
+    assert_eq!(
+        server.join().unwrap(),
+        tungstenite::Message::Pong(b"1798817870016".to_vec())
+    );
+}
+
+#[test]
 fn config_has_ws_api_endpoints() {
     assert_eq!(
         Config::default().ws_api_endpoint,
