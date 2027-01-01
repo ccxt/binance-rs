@@ -280,29 +280,95 @@ fn futures_stream_routes() {
     );
 }
 
-const MINI_TICKER: &str = r#"{"e":"24hrMiniTicker","E":1798733474018,"s":"BTCUSDT","c":"49398.84","o":"48780.31","h":"51691.63","l":"48198.09","v":"29272.91","q":"1474750026.32"}"#;
+// Messages captured from the live streams on 2027-01-01.
+const SPOT_MINI_TICKER: &str = r#"{"e":"24hrMiniTicker","E":1798817870016,"s":"BTCUSDT","c":"48965.07000000","o":"50225.59000000","h":"50296.66000000","l":"48611.00000000","v":"17257.77621000","q":"851599634.81027710"}"#;
+const USDM_TICKER: &str = r#"{"e":"24hrTicker","E":1798817872961,"s":"BTCUSDT","ps":"BTCUSDT","p":"-1324.30","P":"-2.635","w":"49310.39","c":"48939.00","Q":"0.024","o":"50263.30","h":"50274.60","l":"48522.00","v":"189520.818","q":"9345344713.97","O":1798731420000,"C":1798817872961,"F":8615008681,"L":8618652853,"n":3643765,"st":1}"#;
+const COINM_TICKER: &str = r#"{"e":"24hrTicker","E":1798817884410,"s":"BTCUSD_PERP","ps":"BTCUSD","p":"-1253.6","P":"-2.501","w":"49263.90532941","c":"48869.6","Q":"8","o":"50123.2","h":"50212.3","l":"48515.2","v":"3714071","q":"7539.1","O":1798731480000,"C":1798817884410,"F":1176955305,"L":1177042208,"n":86904,"st":2}"#;
 
-#[test]
-fn spot_mini_tickers_are_delivered() {
-    let array = format!("[{}]", MINI_TICKER);
-    let events = spot_events(&[MINI_TICKER, &array]);
-    assert_eq!(events.len(), 2);
-    assert!(matches!(&events[0], WebsocketEvent::MiniTicker(t) if t.close == "49398.84"));
-    assert!(matches!(&events[1], WebsocketEvent::MiniTickerAll(t) if t[0].symbol == "BTCUSDT"));
+/// Every field of `raw` that the event struct has must hold the value Binance sent, and only
+/// `ignored` fields may be missing from it.
+fn assert_same_fields<T: serde::Serialize>(raw: &str, event: &T, ignored: &[&str]) {
+    let raw: serde_json::Value = serde_json::from_str(raw).unwrap();
+    let event = serde_json::to_value(event).unwrap();
+    for (field, value) in raw.as_object().unwrap() {
+        if !ignored.contains(&field.as_str()) {
+            assert_eq!(event.get(field), Some(value), "field {}", field);
+        }
+    }
 }
 
 #[test]
-fn futures_day_tickers_are_not_mini_tickers() {
-    // Futures tickers have no `x`, `b`, `B`, `a` and `A`.
-    let ticker = r#"{"e":"24hrTicker","E":1798733474018,"s":"BTCUSDT","p":"618.53","P":"1.268","w":"50379.35","c":"49398.84","Q":"0.002","o":"48780.31","h":"51691.63","l":"48198.09","v":"29272.91","q":"1474750026.32","O":1798647060000,"C":1798733474015,"F":10,"L":20,"n":11}"#;
-    let tickers = format!("[{}]", ticker);
-    let mini_tickers = format!("[{}]", MINI_TICKER);
-    let events = futures_events(&[ticker, &tickers, MINI_TICKER, &mini_tickers]);
-    assert_eq!(events.len(), 4);
-    assert!(
-        matches!(&events[0], FuturesWebsocketEvent::DayTicker(t) if t.price_change_percent == "1.268" && t.num_trades == 11 && t.best_bid.is_empty())
+fn spot_mini_tickers_are_delivered() {
+    let array = format!("[{},{}]", SPOT_MINI_TICKER, SPOT_MINI_TICKER);
+    let combined = format!(
+        r#"{{"stream":"btcusdt@miniTicker","data":{}}}"#,
+        SPOT_MINI_TICKER
     );
-    assert!(matches!(&events[1], FuturesWebsocketEvent::DayTickerAll(t) if t.len() == 1));
-    assert!(matches!(&events[2], FuturesWebsocketEvent::MiniTicker(t) if t.close == "49398.84"));
-    assert!(matches!(&events[3], FuturesWebsocketEvent::MiniTickerAll(t) if t.len() == 1));
+    let combined_array = format!(r#"{{"stream":"!miniTicker@arr","data":{}}}"#, array);
+    for msg in [SPOT_MINI_TICKER, &combined] {
+        match spot_events(&[msg]).as_slice() {
+            [WebsocketEvent::MiniTicker(t)] => assert_same_fields(SPOT_MINI_TICKER, t, &[]),
+            other => panic!("{:?}", other),
+        }
+    }
+    for msg in [&array, &combined_array] {
+        match spot_events(&[msg]).as_slice() {
+            [WebsocketEvent::MiniTickerAll(all)] => {
+                assert_eq!(all.len(), 2);
+                assert_same_fields(SPOT_MINI_TICKER, &all[1], &[]);
+            }
+            other => panic!("{:?}", other),
+        }
+    }
+}
+
+#[test]
+fn futures_day_tickers_keep_all_their_fields() {
+    for ticker in [USDM_TICKER, COINM_TICKER] {
+        let array = format!("[{},{}]", ticker, ticker);
+        match futures_events(&[ticker, &array]).as_slice() {
+            [
+                FuturesWebsocketEvent::DayTicker(t),
+                FuturesWebsocketEvent::DayTickerAll(all),
+            ] => {
+                // `ps` (pair) and `st` are not part of `DayTickerEvent`
+                assert_same_fields(ticker, t, &["ps", "st"]);
+                assert_eq!(all.len(), 2);
+                assert_same_fields(ticker, &all[1], &["ps", "st"]);
+                // Futures tickers carry no best bid/ask or previous close
+                for missing in [
+                    &t.prev_close,
+                    &t.best_bid,
+                    &t.best_bid_qty,
+                    &t.best_ask,
+                    &t.best_ask_qty,
+                ] {
+                    assert!(missing.is_empty());
+                }
+            }
+            other => panic!("{:?}", other),
+        }
+    }
+}
+
+#[test]
+fn futures_mini_tickers_are_not_day_tickers() {
+    let array = format!("[{}]", SPOT_MINI_TICKER);
+    let events = futures_events(&[SPOT_MINI_TICKER, &array]);
+    assert!(matches!(
+        events.as_slice(),
+        [
+            FuturesWebsocketEvent::MiniTicker(_),
+            FuturesWebsocketEvent::MiniTickerAll(_)
+        ]
+    ));
+}
+
+#[test]
+fn spot_day_tickers_keep_best_bid_and_ask() {
+    let msg = r#"{"e":"24hrTicker","E":1798817872961,"s":"BTCUSDT","p":"1","P":"2","w":"3","x":"4","c":"5","Q":"6","b":"7","B":"8","a":"9","A":"10","o":"11","h":"12","l":"13","v":"14","q":"15","O":1,"C":2,"F":3,"L":4,"n":5}"#;
+    match spot_events(&[msg]).as_slice() {
+        [WebsocketEvent::DayTicker(t)] => assert_same_fields(msg, t, &[]),
+        other => panic!("{:?}", other),
+    }
 }
