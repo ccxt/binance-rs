@@ -215,6 +215,74 @@ fn futures_mark_price_stream_with_moving_average() {
 }
 
 #[test]
+fn multiple_streams_url_uses_the_configured_host() {
+    let streams = ["btcusdt@trade".to_string(), "ethusdt@kline_1m".to_string()];
+    for (config, host) in [
+        (Config::default(), "wss://stream.binance.com"),
+        (Config::testnet(), "wss://testnet.binance.vision"),
+        (Config::demo(), "wss://demo-stream.binance.com"),
+        (
+            Config::default().set_ws_endpoint("wss://data-stream.binance.vision/ws/"),
+            "wss://data-stream.binance.vision",
+        ),
+    ] {
+        assert_eq!(
+            binance::websockets::multiple_streams_url(&config.ws_endpoint, &streams),
+            format!("{}/stream?streams=btcusdt@trade/ethusdt@kline_1m", host)
+        );
+    }
+}
+
+#[test]
+fn multiple_streams_connect_to_the_configured_host() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tungstenite::handshake::server::{Request, Response};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut path = String::new();
+        #[allow(clippy::result_large_err)]
+        let callback = |request: &Request, response: Response| {
+            path = request.uri().to_string();
+            Ok(response)
+        };
+        let mut socket = tungstenite::accept_hdr(stream, callback).unwrap();
+        for symbol in ["BTCUSDT", "ETHUSDT"] {
+            let msg = format!(
+                r#"{{"stream":"x@trade","data":{{"e":"trade","E":1,"s":"{}","t":2,"p":"3","q":"4","T":5,"m":true,"M":true}}}}"#,
+                symbol
+            );
+            socket.send(tungstenite::Message::Text(msg)).unwrap();
+        }
+        path
+    });
+
+    let running = AtomicBool::new(true);
+    let mut symbols = Vec::new();
+    {
+        let mut ws = WebSockets::new(|event| {
+            if let WebsocketEvent::Trade(trade) = event {
+                symbols.push(trade.symbol);
+            }
+            running.store(symbols.len() < 2, Ordering::Relaxed);
+            Ok(())
+        });
+        let streams = ["btcusdt@trade".to_string(), "ethusdt@trade".to_string()];
+        let config = Config::default().set_ws_endpoint(url);
+        ws.connect_multiple_streams_with_config(&streams, &config)
+            .unwrap();
+        ws.event_loop(&running).unwrap();
+    }
+    assert_eq!(symbols, ["BTCUSDT", "ETHUSDT"]);
+    assert_eq!(
+        server.join().unwrap(),
+        "/stream?streams=btcusdt@trade/ethusdt@trade"
+    );
+}
+
+#[test]
 fn futures_stream_routes() {
     assert_eq!(
         FuturesStreamRoute::for_stream("btcusdt@depth"),

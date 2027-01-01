@@ -202,6 +202,14 @@ pub fn user_data_stream_subscribe_request_with_signer(
     .to_string())
 }
 
+/// Build the combined stream URL for a raw stream endpoint such as
+/// `wss://stream.binance.com/ws`; combined streams live at `/stream` instead of `/ws`.
+pub fn multiple_streams_url(ws_endpoint: &str, streams: &[String]) -> String {
+    let base = ws_endpoint.trim_end_matches('/');
+    let base = base.strip_suffix("/ws").unwrap_or(base);
+    format!("{}/stream?streams={}", base, streams.join("/"))
+}
+
 pub struct WebSockets<'a> {
     pub socket: Option<(WebSocket<MaybeTlsStream<TcpStream>>, Response)>,
     handler: Box<dyn FnMut(WebsocketEvent) -> Result<()> + 'a>,
@@ -250,6 +258,16 @@ impl<'a> WebSockets<'a> {
     /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams#general-wss-information>
     pub fn connect_multiple_streams(&mut self, endpoints: &[String]) -> Result<()> {
         self.connect_wss(&WebsocketAPI::MultiStream.params(&endpoints.join("/")))
+    }
+
+    /// Same as [`WebSockets::connect_multiple_streams`] on the host of `config.ws_endpoint`,
+    /// e.g. with [`Config::testnet`] or [`Config::demo`].
+    ///
+    /// Binance API docs: <https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams#general-wss-information>
+    pub fn connect_multiple_streams_with_config(
+        &mut self, endpoints: &[String], config: &Config,
+    ) -> Result<()> {
+        self.connect_wss(&multiple_streams_url(&config.ws_endpoint, endpoints))
     }
 
     /// Subscribe to the account's user data stream through the Spot WebSocket API
