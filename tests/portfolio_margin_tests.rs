@@ -376,18 +376,35 @@ fn margin_orders() {
 }
 
 #[test]
-fn margin_stop_orders_request_a_full_response() {
-    let mut server = Server::new();
-    let mock = server
-        .mock("POST", "/papi/v1/margin/order")
-        .match_query(Matcher::UrlEncoded(
-            "newOrderRespType".into(),
-            "FULL".into(),
-        ))
-        .with_body_from_file("tests/mocks/portfolio_margin/margin_order.json")
-        .create();
-    let mut req = MarginOrderRequest::new("BTCUSDT", OrderSide::Sell, SpotOrderType::StopLossLimit);
-    req.quantity = Some(10.0);
-    client(&server).margin_order(req).unwrap();
-    mock.assert();
+fn margin_orders_request_a_full_response_when_ack_is_the_default() {
+    for (order_type, requested, sent) in [
+        (SpotOrderType::StopLoss, None, Some("FULL")),
+        (SpotOrderType::StopLossLimit, None, Some("FULL")),
+        (SpotOrderType::TakeProfit, None, Some("FULL")),
+        (SpotOrderType::TakeProfitLimit, None, Some("FULL")),
+        (SpotOrderType::LimitMaker, None, Some("FULL")),
+        // An explicit choice wins, and `LIMIT`/`MARKET` already default to `FULL`.
+        (SpotOrderType::StopLossLimit, Some("RESULT"), Some("RESULT")),
+        (SpotOrderType::Limit, None, None),
+        (SpotOrderType::Market, None, None),
+    ] {
+        let mut server = Server::new();
+        let mock = server
+            .mock("POST", "/papi/v1/margin/order")
+            .match_query(Matcher::Any)
+            .match_request(move |request| {
+                let query = request.path_and_query();
+                match sent {
+                    Some(value) => query.contains(&format!("newOrderRespType={}&", value)),
+                    None => !query.contains("newOrderRespType"),
+                }
+            })
+            .with_body_from_file("tests/mocks/portfolio_margin/margin_order.json")
+            .create();
+        let mut req = MarginOrderRequest::new("BTCUSDT", OrderSide::Sell, order_type);
+        req.quantity = Some(10.0);
+        req.new_order_resp_type = requested.map(Into::into);
+        client(&server).margin_order(req).unwrap();
+        mock.assert();
+    }
 }
